@@ -14,6 +14,9 @@
   var scope = 'all';
   var enabled = false;
   var globalActive = false;
+  var restoreMode = 'auto';
+  var intervalSec = 3;
+  var pendingCount = 0;
   var tab = 'status';
 
   var busy = {};
@@ -370,8 +373,8 @@
     $('hero-app-pkg').textContent = a.pkg;
     var img = $('hero-img');
     img.setAttribute('data-pkg', a.pkg);
-    img.parentNode.classList.remove('has-icon');
-    applyIcon(a.pkg);
+    if (iconCache[a.pkg]) applyIcon(a.pkg);
+    else loadIcons([a.pkg]);
   }
 
   function applyStatus() {
@@ -382,6 +385,22 @@
     scope = st.scope === 'list' ? 'list' : 'all';
     enabled = st.enabled === '1';
     globalActive = st.global_active === '1';
+    restoreMode = st.restore === 'manual' ? 'manual' : 'auto';
+    intervalSec = parseInt(st.interval || '3', 10);
+    if ([0, 3, 5, 10, 30, 60].indexOf(intervalSec) < 0) intervalSec = 3;
+    pendingCount = parseInt(st.pending || '0', 10) || 0;
+
+    $('restore-desc').textContent = restoreMode === 'manual'
+      ? '会话结束后保留备份，需手动点「立即还原」'
+      : '会话结束后自动还原数据';
+    $$('#restore-seg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-restore') === restoreMode);
+    });
+    $$('#interval-seg button').forEach(function (b) {
+      b.classList.toggle('active', parseInt(b.getAttribute('data-interval'), 10) === intervalSec);
+    });
+    $('pending-count').textContent = String(pendingCount);
+    $('pending-card').classList.toggle('hidden', pendingCount <= 0);
 
     $('dot').className = 'dot ' + (daemon ? 'ok' : 'bad');
     $('mode-desc').textContent = mode === 'global' ? '无需进入应用，持续清理指定名单' : '触发应用运行时清理其他应用';
@@ -708,6 +727,29 @@
     });
   }
 
+  function setRestore(m) {
+    if (m === restoreMode) return;
+    api('setrestore ' + m, 30000).then(function () {
+      st.restore = m;
+      applyStatus();
+      toast(m === 'manual' ? '已切换为手动恢复' : '已切换为自动恢复');
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '设置失败');
+    });
+  }
+
+  function setCleanInterval(v) {
+    var n = parseInt(v, 10);
+    if (n === intervalSec) return;
+    api('setinterval ' + n, 30000).then(function () {
+      st.interval = String(n);
+      applyStatus();
+      toast(n === 0 ? '已设为仅清理一次' : ('已设为每 ' + n + ' 秒检测'));
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '设置失败');
+    });
+  }
+
   function restoreAll() {
     toast('正在还原…');
     api('restoreall', 300000).then(function () {
@@ -787,6 +829,13 @@
     $('btn-select-all').addEventListener('click', function () { bulkTargets('all'); });
     $('btn-select-none').addEventListener('click', function () { bulkTargets('none'); });
     $('btn-restore').addEventListener('click', restoreAll);
+    $('pending-restore').addEventListener('click', restoreAll);
+    $$('#restore-seg button').forEach(function (b) {
+      b.addEventListener('click', function () { setRestore(b.getAttribute('data-restore')); });
+    });
+    $$('#interval-seg button').forEach(function (b) {
+      b.addEventListener('click', function () { setCleanInterval(b.getAttribute('data-interval')); });
+    });
     $('btn-diag').addEventListener('click', showDiag);
     $('btn-diag-close').addEventListener('click', function () { $('diag').classList.add('hidden'); });
     $('btn-global-cancel').addEventListener('click', hideGlobalModal);

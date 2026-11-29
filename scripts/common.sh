@@ -18,6 +18,8 @@ TRIGGER_FILE="$CONFIG_DIR/triggers"
 MODE_FILE="$CONFIG_DIR/mode"
 SCOPE_FILE="$CONFIG_DIR/scope"
 ENABLED_FILE="$CONFIG_DIR/enabled"
+RESTORE_FILE="$CONFIG_DIR/restore"
+INTERVAL_FILE="$CONFIG_DIR/interval"
 TARGETS_FILE="$CONFIG_DIR/targets"
 CFG_VERSION_FILE="$CONFIG_DIR/version"
 
@@ -33,6 +35,9 @@ GLOBAL_ACTIVE="$GLOBAL_DIR/active"
 GLOBAL_MOVED="$GLOBAL_DIR/moved"
 GLOBAL_FAILED="$GLOBAL_DIR/failed"
 GLOBAL_RETRY="$GLOBAL_DIR/retry.stamp"
+
+PENDING_DIR="$STATE_DIR/pending"
+PENDING_MOVED="$PENDING_DIR/moved"
 
 FG_FILE="$STATE_DIR/foreground"
 PID_FILE="$STATE_DIR/daemon.pid"
@@ -86,6 +91,8 @@ ensure_config() {
   [ -f "$MODE_FILE" ] || printf 'trigger\n' > "$MODE_FILE"
   [ -f "$SCOPE_FILE" ] || printf 'all\n' > "$SCOPE_FILE"
   [ -f "$ENABLED_FILE" ] || printf '0\n' > "$ENABLED_FILE"
+  [ -f "$RESTORE_FILE" ] || printf 'auto\n' > "$RESTORE_FILE"
+  [ -f "$INTERVAL_FILE" ] || printf '3\n' > "$INTERVAL_FILE"
 
   case "$(cat "$MODE_FILE" 2>/dev/null)" in
     trigger|global) ;;
@@ -98,6 +105,14 @@ ensure_config() {
   case "$(cat "$ENABLED_FILE" 2>/dev/null)" in
     0|1) ;;
     *) printf '0\n' > "$ENABLED_FILE" ;;
+  esac
+  case "$(cat "$RESTORE_FILE" 2>/dev/null)" in
+    auto|manual) ;;
+    *) printf 'auto\n' > "$RESTORE_FILE" ;;
+  esac
+  case "$(cat "$INTERVAL_FILE" 2>/dev/null)" in
+    0|3|5|10|30|60) ;;
+    *) printf '3\n' > "$INTERVAL_FILE" ;;
   esac
 }
 
@@ -151,6 +166,62 @@ get_enabled() {
 }
 
 set_enabled() { printf '%s\n' "$1" > "$ENABLED_FILE"; }
+
+get_restore() {
+  r=$(cat "$RESTORE_FILE" 2>/dev/null)
+  [ "$r" = "manual" ] || r=auto
+  echo "$r"
+}
+
+set_restore() {
+  case "$1" in manual|auto) printf '%s\n' "$1" > "$RESTORE_FILE"; return 0 ;; esac
+  return 1
+}
+
+get_interval() {
+  i=$(cat "$INTERVAL_FILE" 2>/dev/null)
+  case "$i" in 0|3|5|10|30|60) echo "$i" ;; *) echo 3 ;; esac
+}
+
+set_interval() {
+  case "$1" in 0|3|5|10|30|60) printf '%s\n' "$1" > "$INTERVAL_FILE"; return 0 ;; esac
+  return 1
+}
+
+# 待恢复列表
+pending_count() { count_lines "$PENDING_MOVED"; }
+
+pending_add_from() {
+  local src="$1"
+  [ -s "$src" ] || return 0
+  mkdir -p "$PENDING_DIR" 2>/dev/null
+  cat "$src" >> "$PENDING_MOVED" 2>/dev/null
+  sort -u "$PENDING_MOVED" > "$PENDING_MOVED.tmp" 2>/dev/null
+  mv -f "$PENDING_MOVED.tmp" "$PENDING_MOVED" 2>/dev/null
+}
+
+# 结束触发会话：自动模式还原，手动模式转入待恢复列表
+_session_release_locked() {
+  if [ "$(get_restore)" = "manual" ]; then
+    pending_add_from "$MOVED_FILE"
+    rm -f "$SESSION_TRIGGER_FILE" "$SESSION_STARTED_FILE" "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
+    log_msg "触发会话结束，等待手动恢复"
+  else
+    _session_restore
+    log_msg "触发会话结束并还原"
+  fi
+}
+
+_global_release_locked() {
+  if [ "$(get_restore)" = "manual" ]; then
+    pending_add_from "$GLOBAL_MOVED"
+    rm -f "$GLOBAL_ACTIVE" "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null
+    log_msg "全局结束，等待手动恢复"
+  else
+    _global_restore
+    log_msg "全局结束并还原"
+  fi
+}
 
 is_global_enabled() {
   [ "$(get_mode)" = "global" ] && [ "$(get_enabled)" = "1" ]
@@ -532,7 +603,7 @@ global_begin() {
   [ "$(get_enabled)" = "1" ] || return 1
 
   lock_acquire
-  if session_active; then _session_restore; fi
+  if session_active; then _session_release_locked; fi
 
   if global_active; then
     _global_reconcile_locked
@@ -568,14 +639,13 @@ global_begin() {
   return 0
 }
 
-# 结束全局会话并还原
+# 结束全局会话：自动模式还原，手动模式保留备份待恢复
 global_end() {
   ensure_config
   global_active || { rm -f "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null; return 0; }
   lock_acquire
-  _global_restore
+  _global_release_locked
   lock_release
-  log_msg "全局结束并还原"
 }
 
 # 全局模式下新增单个目标（立即备份）
@@ -623,8 +693,8 @@ session_begin() {
   is_trigger "$trigger" || return 1
 
   lock_acquire
-  if session_active; then _session_restore; fi
-  if global_active; then _global_restore; fi
+  if session_active; then _session_release_locked; fi
+  if global_active; then _global_release_locked; fi
 
   build_trigger_targets
   total=$(count_lines "$TARGETS_CACHE")
@@ -648,13 +718,12 @@ session_begin() {
   return 0
 }
 
-# 结束触发会话：清理残留并还原全部备份
+# 结束触发会话：自动模式还原，手动模式保留备份待恢复
 session_end() {
   session_active || return 0
   lock_acquire
-  _session_restore
+  _session_release_locked
   lock_release
-  log_msg "触发会话结束并还原"
 }
 
 # 重试备份失败的包（60 秒退避）
@@ -720,6 +789,24 @@ recover_all() {
     return 0
   fi
 
+  if [ "$force" != "force" ] && [ "$(get_restore)" = "manual" ]; then
+    # 手动恢复：把当前会话/全局的备份转入待恢复，保留数据不动
+    if session_active; then pending_add_from "$MOVED_FILE"; fi
+    rm -f "$SESSION_TRIGGER_FILE" "$SESSION_STARTED_FILE" "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
+    if global_active; then pending_add_from "$GLOBAL_MOVED"; fi
+    rm -f "$GLOBAL_ACTIVE" "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null
+    # 只还原不在待恢复列表里的遗留备份
+    for d in "$BACKUP_DIR"/*; do
+      [ -d "$d" ] || continue
+      pkg=$(basename "$d")
+      grep -Fxq "$pkg" "$PENDING_MOVED" 2>/dev/null && continue
+      restore_pkg "$pkg"
+    done
+    lock_release
+    log_msg "开机保留 $(pending_count) 个待恢复应用"
+    return 0
+  fi
+
   if session_active; then _session_restore; fi
   if global_active; then _global_restore; fi
   for d in "$BACKUP_DIR"/*; do
@@ -727,6 +814,7 @@ recover_all() {
     pkg=$(basename "$d")
     restore_pkg "$pkg"
   done
+  rm -rf "$PENDING_DIR" 2>/dev/null
   rm -f "$STATE_DIR/active" 2>/dev/null
   lock_release
 }

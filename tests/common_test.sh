@@ -230,6 +230,61 @@ mkmedia() {
   wait "$p" 2>/dev/null
 )
 
+# 13. 手动恢复：会话结束保留备份，立即还原才恢复
+( init_env
+  ensure_config
+  pm_user_apps() { fake_apps; }
+  build_excludes() { fake_excludes; }
+  printf 'com.a\n' > "$TRIGGER_FILE"
+  set_restore manual
+  mkdata com.b
+  session_begin com.a
+  [ ! -e "$ADG_SD_BASE/Android/data/com.b" ] && ok || bad "manual session clears"
+  eq "$(pending_count)" 0 "manual active no pending"
+  session_end
+  [ ! -e "$ADG_SD_BASE/Android/data/com.b" ] && ok || bad "manual end keeps moved"
+  eq "$(pending_count)" 1 "manual pending after end"
+  [ -d "$BACKUP_DIR/com.b" ] && ok || bad "manual backup kept"
+  recover_all force
+  [ -e "$ADG_SD_BASE/Android/data/com.b/file.txt" ] && ok || bad "force restores manual"
+  eq "$(pending_count)" 0 "force clears pending"
+)
+
+# 14. 手动恢复：全局关闭后保留备份
+( init_env
+  ensure_config
+  pm_user_apps() { fake_apps; }
+  build_excludes() { fake_excludes; }
+  printf 'global\n' > "$MODE_FILE"
+  printf '1\n' > "$ENABLED_FILE"
+  printf 'com.b\n' > "$TARGETS_FILE"
+  set_restore manual
+  mkdata com.b
+  global_begin
+  [ ! -e "$ADG_SD_BASE/Android/data/com.b" ] && ok || bad "manual global clears"
+  global_end
+  [ ! -e "$ADG_SD_BASE/Android/data/com.b" ] && ok || bad "manual global end keeps moved"
+  eq "$(pending_count)" 1 "manual global pending"
+  [ -e "$GLOBAL_ACTIVE" ] && bad "manual global state cleared" || ok
+)
+
+# 15. 恢复方式与间隔校验
+( init_env
+  ensure_config
+  eq "$(get_restore)" auto "default restore auto"
+  eq "$(get_interval)" 3 "default interval 3"
+  set_restore manual
+  eq "$(get_restore)" manual "set restore manual"
+  set_restore bad && bad "invalid restore accepted" || ok
+  eq "$(get_restore)" manual "invalid restore unchanged"
+  set_interval 0
+  eq "$(get_interval)" 0 "set interval 0"
+  set_interval 30
+  eq "$(get_interval)" 30 "set interval 30"
+  set_interval 7 && bad "invalid interval accepted" || ok
+  eq "$(get_interval)" 30 "invalid interval unchanged"
+)
+
 echo "----------------------------------------"
 PASS=$(grep -c '^PASS' "$RESULTS" || true)
 FAIL=$(grep -c '^FAIL' "$RESULTS" || true)

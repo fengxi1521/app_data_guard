@@ -109,6 +109,9 @@ case "$cmd" in
     printf 'phase=%s\n' "$phase"
     printf 'triggers=%s\n' "$(count_lines "$TRIGGER_FILE")"
     printf 'targets=%s\n' "$(count_lines "$TARGETS_FILE")"
+    printf 'restore=%s\n' "$(get_restore)"
+    printf 'interval=%s\n' "$(get_interval)"
+    printf 'pending=%s\n' "$(pending_count)"
     ;;
 
   settrigger)
@@ -197,6 +200,16 @@ case "$cmd" in
     case "$s" in all|list) ;; *) err "范围无效" ;; esac
     printf '%s\n' "$s" > "$SCOPE_FILE"
     if session_active; then session_end; fi
+    echo OK
+    ;;
+
+  setrestore)
+    set_restore "$1" || err "恢复方式无效"
+    echo OK
+    ;;
+
+  setinterval)
+    set_interval "$1" || err "间隔无效"
     echo OK
     ;;
 

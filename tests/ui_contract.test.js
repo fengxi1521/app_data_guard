@@ -19,6 +19,7 @@ const ids = [
   'hero-session', 'hero-sub', 'hero-app', 'hero-img', 'hero-icon',
   'dot', 'm-moved', 'm-failed', 'm-triggers', 'm-targets',
   'setup-tip', 'trigger-global-banner', 'btn-switch-trigger',
+  'restore-seg', 'restore-desc', 'interval-seg', 'pending-card', 'pending-count', 'pending-restore',
   'trigger-count', 'search-trigger', 'list-trigger',
   'scope-seg', 'scope-count', 'scope-all-box', 'scope-list-box',
   'scope-global-hint', 'list-hint', 'search-target', 'list-target',
@@ -35,7 +36,7 @@ for (const id of ids) {
 has("'panel-'", js);
 
 for (const s of ['setmode', 'setenabled', 'setscope', 'settarget', 'settargets',
-  'restoreall', 'ksu.pm', 'data-icon', 'iconCache', 'loadVisibleIcons']) {
+  'setrestore', 'setinterval', 'restoreall', 'ksu.pm', 'data-icon', 'iconCache', 'loadVisibleIcons']) {
   has(s, js);
 }
 

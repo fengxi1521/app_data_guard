@@ -70,7 +70,8 @@ while true; do
         last_reconcile=$(date +%s)
       fi
 
-      if ! is_screen_off; then
+      iv=$(get_interval)
+      if [ "$iv" != "0" ] && ! is_screen_off; then
         now=$(date +%s)
         if [ $((now - last_reconcile)) -ge "$POLL_GLOBAL_RECONCILE" ]; then
           lock_acquire
@@ -82,7 +83,7 @@ while true; do
           scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
         fi
       fi
-      sleep "$POLL_GLOBAL"
+      if [ "$iv" = "0" ]; then sleep "$POLL_GLOBAL_OFF"; else sleep "$iv"; fi
     else
       if global_active; then global_end; fi
       sleep "$POLL_GLOBAL_OFF"
@@ -118,11 +119,14 @@ while true; do
     continue
   fi
 
+  iv=$(get_interval)
   if is_screen_off; then
     sleep "$POLL_OFF"
   else
-    retry_failed "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP"
-    scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trig"
-    sleep "$POLL_SESSION"
+    if [ "$iv" != "0" ]; then
+      retry_failed "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP"
+      scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trig"
+    fi
+    if [ "$iv" = "0" ]; then sleep "$POLL_SESSION"; else sleep "$iv"; fi
   fi
 done

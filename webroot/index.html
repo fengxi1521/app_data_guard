@@ -5,17 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css?v=124">
+<link rel="stylesheet" href="style.css?v=130">
 </head>
 <body>
-<div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
-
 <div class="app">
   <header class="header">
-    <div class="title">
-      <h1>应用数据隔离</h1>
-      <p id="subtitle">触发清理，或全局持续清理</p>
-    </div>
+    <span class="header-side"></span>
+    <h1>应用数据隔离</h1>
     <button id="btn-refresh" class="icon-btn" aria-label="刷新应用信息">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 6.4"/><path d="M20 5v6h-6"/></svg>
     </button>
@@ -24,10 +20,12 @@
   <main class="content">
     <!-- 状态 -->
     <section class="tab-panel active" id="panel-status">
-      <div class="glass mode-card">
-        <div class="mode-head">
-          <span class="mode-title">运行模式</span>
-          <span class="mode-desc" id="mode-desc">触发应用运行时清理其他应用</span>
+      <div class="card mode-card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">运行模式</div>
+            <div class="card-sub" id="mode-desc">触发应用运行时清理其他应用</div>
+          </div>
         </div>
         <div class="segmented compact" id="mode-seg">
           <button data-mode="trigger" class="active">触发模式</button>
@@ -35,10 +33,10 @@
         </div>
       </div>
 
-      <div class="hero glass">
+      <div class="card hero">
         <div class="hero-top">
           <span class="dot" id="dot"></span>
-          <span id="hero-title">检查中…</span>
+          <span class="hero-title" id="hero-title">检查中…</span>
           <span class="spacer"></span>
           <span class="chip" id="hero-chip">触发</span>
         </div>
@@ -76,17 +74,57 @@
         </div>
       </div>
 
-      <div id="setup-tip" class="tip glass hidden"></div>
+      <div id="pending-card" class="card pending hidden">
+        <div class="pending-left">
+          <span class="pending-badge">!</span>
+          <div class="pending-text">
+            <b><span id="pending-count">0</span> 个应用待恢复</b>
+            <p>手动恢复模式下数据保留在备份区，点右侧恢复</p>
+          </div>
+        </div>
+        <button class="mini-btn" id="pending-restore">恢复</button>
+      </div>
+
+      <div id="setup-tip" class="tip hidden"></div>
+
+      <div class="card settings">
+        <div class="card-head">
+          <div>
+            <div class="card-title">备份恢复</div>
+            <div class="card-sub" id="restore-desc">会话结束后自动还原数据</div>
+          </div>
+        </div>
+        <div class="segmented small" id="restore-seg">
+          <button data-restore="auto" class="active">自动恢复</button>
+          <button data-restore="manual">手动恢复</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="card-head">
+          <div>
+            <div class="card-title">检测频率</div>
+            <div class="card-sub">清理后隔多久再检查一次新建的目录</div>
+          </div>
+        </div>
+        <div class="chips-line" id="interval-seg">
+          <button data-interval="0">仅一次</button>
+          <button data-interval="3" class="active">3 秒</button>
+          <button data-interval="5">5 秒</button>
+          <button data-interval="10">10 秒</button>
+          <button data-interval="30">30 秒</button>
+          <button data-interval="60">60 秒</button>
+        </div>
+      </div>
 
       <div class="actions">
         <button id="btn-restore" class="btn primary">立即还原</button>
-        <button id="btn-diag" class="btn">诊断信息</button>
+        <button id="btn-diag" class="btn soft">诊断信息</button>
       </div>
 
-      <div class="note glass">
-        <p>备份采用同分区原子移动，瞬间完成、不额外占用空间。</p>
+      <div class="note">
+        <p>备份采用同分区原子移动，瞬间完成，不额外占用空间。</p>
         <p>清理期间新写入 Android/data、Android/media 的数据会在还原时丢弃。</p>
-        <p>全局模式无需进入应用也会持续清理，关闭开关或点「立即还原」才恢复。</p>
       </div>
     </section>
 
@@ -96,16 +134,16 @@
         <h2>触发应用</h2>
         <span class="count" id="trigger-count">已选 0 个</span>
       </div>
-      <p class="section-desc">这些应用在前台或后台运行时持续清理；完全退出后自动还原。</p>
-      <div class="banner glass hidden" id="trigger-global-banner">
-        <div>当前是全局模式，触发应用不会生效。</div>
+      <p class="section-desc">这些应用在前台或后台运行时持续清理；完全退出后按恢复方式处理。</p>
+      <div class="banner hidden" id="trigger-global-banner">
+        <div>当前是全局模式，触发应用不会生效</div>
         <button class="mini-btn" id="btn-switch-trigger">切换到触发模式</button>
       </div>
-      <div class="search glass">
+      <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
         <input id="search-trigger" type="search" placeholder="搜索应用名称或包名" autocomplete="off">
       </div>
-      <div class="applist glass" id="list-trigger"></div>
+      <div class="applist card" id="list-trigger"></div>
     </section>
 
     <!-- 清理 -->
@@ -115,26 +153,26 @@
         <span class="count" id="scope-count"></span>
       </div>
 
-      <div class="segmented glass" id="scope-seg">
+      <div class="segmented" id="scope-seg">
         <button data-scope="all" class="active">全部其他应用</button>
         <button data-scope="list">指定名单</button>
       </div>
 
-      <div class="tip glass hidden" id="scope-global-hint">
-        全局模式只清理下面的指定名单；开启后无需进入应用。
+      <div class="tip hidden" id="scope-global-hint">
+        全局模式只清理下面的指定名单，开启后无需进入应用。
       </div>
 
       <div id="scope-all-box">
-        <div class="glass info-card">
+        <div class="card info-card">
           <div class="info-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3 4 6v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V6l-8-3Z"/></svg>
           </div>
           <div>
             <b>全部其他应用</b>
-            <p>触发模式下，触发应用在前台或后台运行时，持续清理除触发应用、桌面、输入法、Root 管理器外的全部用户应用。</p>
+            <p>触发应用在前台或后台运行时，持续清理除触发应用、桌面、输入法、Root 管理器外的全部用户应用。</p>
           </div>
         </div>
-        <div class="glass exclude-card">
+        <div class="card exclude-card">
           <div class="exclude-head"><span>自动排除</span><span id="exclude-count">0 个</span></div>
           <div class="chips" id="exclude-chips"></div>
         </div>
@@ -147,16 +185,16 @@
           <button class="mini-btn" id="btn-select-all">全选</button>
           <button class="mini-btn" id="btn-select-none">清空</button>
         </div>
-        <div class="search glass">
+        <div class="search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
           <input id="search-target" type="search" placeholder="搜索应用名称或包名" autocomplete="off">
         </div>
-        <div class="applist glass" id="list-target"></div>
+        <div class="applist card" id="list-target"></div>
       </div>
     </section>
   </main>
 
-  <nav class="tabbar glass">
+  <nav class="tabbar">
     <button class="tab active" data-tab="status">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M12 13v8"/><circle cx="12" cy="13" r="1.6"/></svg>
       <span>状态</span>
@@ -176,25 +214,25 @@
 
 <!-- 全局模式确认 -->
 <div id="modal-global" class="modal hidden">
-  <div class="sheet glass">
+  <div class="sheet">
     <h3 id="modal-global-title">开启全局清理？</h3>
-    <p id="modal-global-text">会立即备份并删除名单内应用的数据，关闭开关后还原；后台运行的应用也会受影响。</p>
-    <p class="muted">触发期间新写入的数据会在还原时丢弃。</p>
+    <p id="modal-global-text">会立即备份并删除名单内应用的数据，后台运行的应用也会受影响。</p>
+    <p class="muted">关闭开关后按恢复方式处理数据。</p>
     <div class="sheet-actions">
-      <button class="btn" id="btn-global-cancel">取消</button>
-      <button class="btn danger" id="btn-global-ok">确认</button>
+      <button class="btn soft" id="btn-global-cancel">取消</button>
+      <button class="btn primary" id="btn-global-ok">确认</button>
     </div>
   </div>
 </div>
 
 <!-- 诊断 -->
 <div id="diag" class="modal hidden">
-  <div class="sheet glass modal-wide">
+  <div class="sheet modal-wide">
     <div class="sheet-head"><h3>诊断信息</h3><button class="link-btn" id="btn-diag-close">关闭</button></div>
     <pre id="diag-out"></pre>
   </div>
 </div>
 
-<script src="app.js?v=124"></script>
+<script src="app.js?v=130"></script>
 </body>
 </html>
