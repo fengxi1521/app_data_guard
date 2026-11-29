@@ -9,10 +9,8 @@
   var BASE = null;
   var apps = [];
   var appMap = {};
-  var excludes = [];
   var st = {};
   var mode = 'trigger';
-  var scope = 'all';
   var enabled = false;
   var globalActive = false;
   var restoreMode = 'auto';
@@ -31,7 +29,6 @@
   var iconsReady = false;
   var iconStamp = '0';
   var labelsStamp = '0';
-  var lastExcludeKey = null;
 
   var cbCounter = 0;
   var pollTimer = null;
@@ -156,10 +153,6 @@
         }).catch(function () { return null; });
       });
     }, Promise.resolve(null));
-  }
-
-  function outLines(out) {
-    return String(out || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
   }
 
   function parseList(out) {
@@ -467,35 +460,13 @@
     });
   }
 
-  function renderExcludes() {
-    $('exclude-count').textContent = excludes.length + ' 个';
-    var key = excludes.join('\n');
-    if (key === lastExcludeKey) return;
-    lastExcludeKey = key;
-    var chips = excludes.slice(0, 12).map(function (pkg) {
-      var a = findApp(pkg);
-      return '<span class="chip-item">' + esc(a ? a.label : pkg) + '</span>';
-    });
-    if (excludes.length > 12) chips.push('<span class="chip-item">+' + (excludes.length - 12) + '</span>');
-    $('exclude-chips').innerHTML = chips.join('');
-  }
-
   function renderScopeUI() {
     var isG = mode === 'global';
-    $('scope-seg').classList.toggle('hidden', isG);
     $('scope-global-hint').classList.toggle('hidden', !isG);
-    $('scope-all-box').classList.toggle('hidden', isG || scope !== 'all');
-    $('scope-list-box').classList.toggle('hidden', !isG && scope !== 'list');
-
-    $$('#scope-seg button').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-scope') === scope);
-    });
 
     var targetCount = apps.filter(function (a) { return a.target; }).length;
-    $('scope-count').textContent = isG ? ('指定 ' + targetCount + ' 个') :
-      (scope === 'all' ? '全部其他应用' : ('已选 ' + targetCount + ' 个'));
+    $('scope-count').textContent = '已选 ' + targetCount + ' 个';
     $('list-hint').textContent = isG ? '勾选后开启全局清理' : '勾选要清理的应用';
-    renderExcludes();
   }
 
   function setHeroApp(a) {
@@ -527,7 +498,6 @@
     var phase = st.phase || 'idle';
 
     mode = st.mode === 'global' ? 'global' : 'trigger';
-    scope = st.scope === 'list' ? 'list' : 'all';
     enabled = st.enabled === '1';
     globalActive = st.global_active === '1';
     restoreMode = st.restore === 'manual' ? 'manual' : 'auto';
@@ -590,7 +560,7 @@
       $('hero-global-box').classList.add('hidden');
       $('hero-trigger-box').classList.remove('hidden');
       setText('hero-title', daemon ? '守护进程运行中' : '守护进程未运行');
-      setText('hero-chip', scope === 'list' ? '指定名单' : '全部其他');
+      setText('hero-chip', '指定名单');
 
       var trigPkg = st.session_trigger || '';
       var trig = findApp(trigPkg);
@@ -632,23 +602,16 @@
     if (!BASE) return Promise.reject(new Error('模块脚本尚未生效'));
     return Promise.all([
       api('list'),
-      api('status'),
-      api('excludes').catch(function () { return ''; })
+      api('status')
     ]).then(function (r) {
       apps = parseList(r[0]);
       appMap = {};
       apps.forEach(function (a) { appMap[a.pkg] = a; });
       st = parseStatus(r[1]);
-      excludes = outLines(r[2]);
-      lastExcludeKey = null;
       readIconStore(st.icon_stamp || '0');
       renderAll();
       enrichLabels();
     });
-  }
-
-  function retryVisibleIcons() {
-    applyStaticIcons(true);
   }
 
   function resetIconFailures() {
@@ -760,16 +723,6 @@
     }
     api('setmode trigger', 60000).then(function () {
       toast('已切换到触发模式');
-      return loadAll();
-    }).catch(function (e) {
-      toast(e && e.message ? e.message : '切换失败');
-    });
-  }
-
-  function setScope(s) {
-    if (s === scope) return;
-    api('setscope ' + s, 60000).then(function () {
-      toast(s === 'all' ? '已切换为全部其他应用' : '已切换为指定名单');
       return loadAll();
     }).catch(function (e) {
       toast(e && e.message ? e.message : '切换失败');
@@ -926,9 +879,6 @@
     });
     $$('#mode-seg button').forEach(function (b) {
       b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
-    });
-    $$('#scope-seg button').forEach(function (b) {
-      b.addEventListener('click', function () { setScope(b.getAttribute('data-scope')); });
     });
     $('global-toggle').addEventListener('click', toggleGlobal);
     $('btn-switch-trigger').addEventListener('click', function () { setMode('trigger'); });

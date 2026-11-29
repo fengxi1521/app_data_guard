@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css?v=151">
+<link rel="stylesheet" href="style.css?v=152">
 </head>
 <body>
 <div class="app">
@@ -163,29 +163,8 @@
         <span class="count" id="scope-count"></span>
       </div>
 
-      <div class="segmented" id="scope-seg">
-        <button data-scope="all" class="active">全部其他应用</button>
-        <button data-scope="list">指定名单</button>
-      </div>
-
       <div class="tip hidden" id="scope-global-hint">
         全局模式只清理下面的指定名单，开启后无需进入应用。
-      </div>
-
-      <div id="scope-all-box">
-        <div class="card info-card">
-          <div class="info-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3 4 6v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V6l-8-3Z"/></svg>
-          </div>
-          <div>
-            <b>全部其他应用</b>
-            <p>触发应用在前台或后台运行时，持续清理除触发应用、桌面、输入法外的全部用户应用。</p>
-          </div>
-        </div>
-        <div class="card exclude-card">
-          <div class="exclude-head"><span>自动排除</span><span id="exclude-count">0 个</span></div>
-          <div class="chips" id="exclude-chips"></div>
-        </div>
       </div>
 
       <div id="scope-list-box">
@@ -253,6 +232,6 @@
   </div>
 </div>
 
-<script src="app.js?v=151"></script>
+<script src="app.js?v=152"></script>
 </body>
 </html>

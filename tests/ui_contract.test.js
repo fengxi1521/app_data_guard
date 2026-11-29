@@ -21,7 +21,7 @@ const ids = [
   'setup-tip', 'trigger-global-banner', 'btn-switch-trigger',
   'restore-seg', 'restore-desc', 'interval-seg', 'pending-card', 'pending-count', 'pending-restore',
   'trigger-count', 'search-trigger', 'list-trigger', 'cats-trigger',
-  'scope-seg', 'scope-count', 'scope-all-box', 'scope-list-box',
+  'scope-count',
   'scope-global-hint', 'list-hint', 'search-target', 'list-target', 'cats-target',
   'label-banner', 'btn-label-retry', 'label-banner-scope', 'btn-label-retry-scope',
   'btn-select-all', 'btn-select-none', 'btn-restore', 'btn-diag',
@@ -36,7 +36,7 @@ for (const id of ids) {
 }
 has("'panel-'", js);
 
-for (const s of ['setmode', 'setenabled', 'setscope', 'settarget', 'settargets',
+for (const s of ['setmode', 'setenabled', 'settarget', 'settargets',
   'setrestore', 'setinterval', 'restoreall', 'getPackagesInfo', 'data-icon', 'iconCache',
   'applyStaticIcons', 'ensureIcons', 'localStorage', 'applyFilters', 'data-cat']) {
   has(s, js);

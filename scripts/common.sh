@@ -16,7 +16,6 @@ ICON_DIR="$CACHE_DIR/icons"
 
 TRIGGER_FILE="$CONFIG_DIR/triggers"
 MODE_FILE="$CONFIG_DIR/mode"
-SCOPE_FILE="$CONFIG_DIR/scope"
 ENABLED_FILE="$CONFIG_DIR/enabled"
 RESTORE_FILE="$CONFIG_DIR/restore"
 INTERVAL_FILE="$CONFIG_DIR/interval"
@@ -96,12 +95,6 @@ ensure_config() {
 
   ver=$(cat "$CFG_VERSION_FILE" 2>/dev/null)
   if [ "$ver" != "3" ]; then
-    # v1.1.x：mode=global 表示触发时清理“其他全部”，mode=list 表示触发时清理名单
-    old=$(cat "$MODE_FILE" 2>/dev/null)
-    case "$old" in
-      list) printf 'list\n' > "$SCOPE_FILE" ;;
-      *)    printf 'all\n'  > "$SCOPE_FILE" ;;
-    esac
     printf 'trigger\n' > "$MODE_FILE"
     printf '0\n' > "$ENABLED_FILE"
     printf '3\n' > "$CFG_VERSION_FILE"
@@ -110,7 +103,6 @@ ensure_config() {
   [ -f "$TRIGGER_FILE" ] || : > "$TRIGGER_FILE"
   [ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE"
   [ -f "$MODE_FILE" ] || printf 'trigger\n' > "$MODE_FILE"
-  [ -f "$SCOPE_FILE" ] || printf 'all\n' > "$SCOPE_FILE"
   [ -f "$ENABLED_FILE" ] || printf '0\n' > "$ENABLED_FILE"
   [ -f "$RESTORE_FILE" ] || printf 'auto\n' > "$RESTORE_FILE"
   [ -f "$INTERVAL_FILE" ] || printf '3\n' > "$INTERVAL_FILE"
@@ -118,10 +110,6 @@ ensure_config() {
   case "$(cat "$MODE_FILE" 2>/dev/null)" in
     trigger|global) ;;
     *) printf 'trigger\n' > "$MODE_FILE" ;;
-  esac
-  case "$(cat "$SCOPE_FILE" 2>/dev/null)" in
-    all|list) ;;
-    *) printf 'all\n' > "$SCOPE_FILE" ;;
   esac
   case "$(cat "$ENABLED_FILE" 2>/dev/null)" in
     0|1) ;;
@@ -174,12 +162,6 @@ get_mode() {
   m=$(cat "$MODE_FILE" 2>/dev/null)
   [ "$m" = "global" ] || m=trigger
   echo "$m"
-}
-
-get_scope() {
-  s=$(cat "$SCOPE_FILE" 2>/dev/null)
-  [ "$s" = "list" ] || s=all
-  echo "$s"
 }
 
 get_enabled() {
@@ -309,12 +291,7 @@ build_trigger_targets() {
   raw="$CACHE_DIR/.raw.$$"
   skip="$CACHE_DIR/.skip.$$"
   : > "$raw"
-
-  if [ "$(get_scope)" = "list" ]; then
-    cat "$TARGETS_FILE" >> "$raw" 2>/dev/null
-  else
-    pm_user_apps >> "$raw"
-  fi
+  cat "$TARGETS_FILE" >> "$raw" 2>/dev/null
   cat "$EXCLUDES_CACHE" "$TRIGGER_FILE" 2>/dev/null | awk 'NF' | sort -u > "$skip"
   awk 'NR==FNR { ex[$0]=1; next } !($0 in ex)' "$skip" "$raw" > "$TARGETS_CACHE.tmp"
   awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$TARGETS_CACHE.tmp" | sort -u > "$TARGETS_CACHE"

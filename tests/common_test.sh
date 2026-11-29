@@ -36,55 +36,40 @@ mkmedia() {
   printf 'media-%s\n' "$p" > "$ADG_SD_BASE/Android/media/$p/m.txt"
 }
 
-# 1. v1.1.x 迁移：mode=global -> trigger + all
+# 1. v1.1.x 迁移：mode=global -> trigger + 关闭全局开关
 ( init_env
   printf 'global\n' > "$MODE_FILE"
   printf '2\n' > "$CFG_VERSION_FILE"
   ensure_config
   eq "$(get_mode)" trigger "migrate global mode"
-  eq "$(get_scope)" all "migrate global scope"
   eq "$(get_enabled)" 0 "migrate enabled"
   eq "$(cat "$CFG_VERSION_FILE")" 3 "migrate version"
 )
 
-# 2. v1.1.x 迁移：mode=list -> trigger + list
+# 2. v1.1.x 迁移：mode=list -> trigger
 ( init_env
   printf 'list\n' > "$MODE_FILE"
   printf '2\n' > "$CFG_VERSION_FILE"
   ensure_config
   eq "$(get_mode)" trigger "migrate list mode"
-  eq "$(get_scope)" list "migrate list scope"
 )
 
-# 3. 触发模式全部其他应用：排除系统/桌面/触发应用
+# 3. 触发模式仅清理指定名单，并排除触发应用与自动排除项
 ( init_env
   ensure_config
   pm_user_apps() { fake_apps; }
   build_excludes() { fake_excludes; }
-  printf 'all\n' > "$SCOPE_FILE"
-  printf 'com.a\n' > "$TRIGGER_FILE"
-  build_trigger_targets
-  eq "$(tr '\n' ' ' < "$TARGETS_CACHE" | sed 's/ $//')" "com.b com.c" "trigger targets all"
-)
-
-# 4. 触发模式指定名单：只用名单，并排除触发应用
-( init_env
-  ensure_config
-  pm_user_apps() { fake_apps; }
-  build_excludes() { fake_excludes; }
-  printf 'list\n' > "$SCOPE_FILE"
   printf 'com.a\n' > "$TRIGGER_FILE"
   printf 'com.b\ncom.c\ncom.sys\n' > "$TARGETS_FILE"
   build_trigger_targets
   eq "$(tr '\n' ' ' < "$TARGETS_CACHE" | sed 's/ $//')" "com.b com.c" "trigger targets list"
 )
 
-# 5. 多包触发会话：备份、持续清理、退出还原
+# 4. 多包触发会话：备份、持续清理、退出还原
 ( init_env
   ensure_config
   pm_user_apps() { fake_apps; }
   build_excludes() { fake_excludes; }
-  printf 'list\n' > "$SCOPE_FILE"
   printf 'com.a\n' > "$TRIGGER_FILE"
   printf 'com.b\ncom.c\n' > "$TARGETS_FILE"
   mkdata com.b; mkmedia com.b; mkdata com.c; mkdata com.a
@@ -236,6 +221,7 @@ mkmedia() {
   pm_user_apps() { fake_apps; }
   build_excludes() { fake_excludes; }
   printf 'com.a\n' > "$TRIGGER_FILE"
+  printf 'com.b\n' > "$TARGETS_FILE"
   set_restore manual
   mkdata com.b
   session_begin com.a

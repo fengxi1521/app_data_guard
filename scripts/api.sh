@@ -128,7 +128,6 @@ case "$cmd" in
     printf 'pid=%s\n' "$pid"
     printf 'foreground=%s\n' "$(cat "$FG_FILE" 2>/dev/null)"
     printf 'mode=%s\n' "$(get_mode)"
-    printf 'scope=%s\n' "$(get_scope)"
     printf 'enabled=%s\n' "$(get_enabled)"
     printf 'global_active=%s\n' "$ga"
     printf 'session_trigger=%s\n' "$(get_session_trigger)"
@@ -176,7 +175,7 @@ case "$cmd" in
     if [ "$(get_mode)" = "global" ] && [ "$(get_enabled)" = "1" ] && global_active; then
       if [ "$on" = "1" ]; then global_add_pkg "$pkg"; else global_remove_pkg "$pkg"; fi
     fi
-    if session_active && [ "$(get_scope)" = "list" ]; then session_end; fi
+    if session_active; then session_end; fi
     echo OK
     ;;
 
@@ -205,7 +204,7 @@ case "$cmd" in
           global_begin
         fi
       fi
-    elif session_active && [ "$(get_scope)" = "list" ]; then
+    elif session_active; then
       session_end
     fi
     echo OK
@@ -224,14 +223,6 @@ case "$cmd" in
       set_enabled 0
       printf 'trigger\n' > "$MODE_FILE"
     fi
-    echo OK
-    ;;
-
-  setscope)
-    s="$1"
-    case "$s" in all|list) ;; *) err "范围无效" ;; esac
-    printf '%s\n' "$s" > "$SCOPE_FILE"
-    if session_active; then session_end; fi
     echo OK
     ;;
 
@@ -311,7 +302,7 @@ case "$cmd" in
     echo "uid=$(id -u 2>/dev/null)"
     echo "bridge=shell"
     echo "page=$(date '+%m-%d %H:%M:%S')"
-    echo "mode=$(get_mode) scope=$(get_scope) enabled=$(get_enabled) global_active=$(global_active && echo 1 || echo 0)"
+    echo "mode=$(get_mode) enabled=$(get_enabled) global_active=$(global_active && echo 1 || echo 0)"
     echo "triggers=$(count_lines "$TRIGGER_FILE") targets=$(count_lines "$TARGETS_FILE")"
     echo "session_trigger=$(get_session_trigger)"
     echo "moved=$(count_lines "$(moved_file)") failed=$(count_lines "$(failed_file)")"
