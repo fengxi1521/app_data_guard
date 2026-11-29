@@ -1,5 +1,6 @@
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -8,6 +9,9 @@ import java.util.List;
  * 以 root 身份通过 app_process 运行：
  * 输出用户应用 包名<TAB>应用名，并按需导出 96px 图标到指定目录。
  * 全部使用反射，避免编译期依赖 android.jar。
+ *
+ * 应用名会逐行输出并立即 flush：即使图标生成耗时被超时中断，
+ * 已经拿到的名字也不会丢失。
  *
  * 用法：AppInfoDumper [labels|icons|all] [图标目录]
  */
@@ -40,33 +44,26 @@ public final class AppInfoDumper {
                     .invoke(pm, 0);
             System.err.println("pm=" + pm.getClass().getName() + " apps=" + apps.size());
 
-            Method getLabel = pmClass.getMethod("getApplicationLabel", aiClass);
-            Method getIcon = pmClass.getMethod("getApplicationIcon", aiClass);
             Field pkgField = aiClass.getField("packageName");
             Field flagsField = aiClass.getField("flags");
 
-            File dir = null;
-            if (wantIcons) {
-                dir = new File(iconDir);
-                if (!dir.exists() && !dir.mkdirs()) {
-                    System.err.println("mkdirs failed: " + iconDir);
-                    wantIcons = false;
-                }
-            }
-
-            StringBuilder sb = new StringBuilder(8192);
-            for (Object ai : apps) {
-                String pkg = (String) pkgField.get(ai);
-                if (pkg == null || pkg.isEmpty()) {
-                    continue;
-                }
-                int flags = flagsField.getInt(ai);
-                // FLAG_SYSTEM：只处理用户应用
-                if ((flags & 1) != 0) {
-                    continue;
-                }
-
-                if (wantLabels) {
+            // 先输出应用名：逐行 flush，图标再慢也不会让名字一起丢失
+            if (wantLabels) {
+                PrintStream out = System.out;
+                Method getLabel = pmClass.getMethod("getApplicationLabel", aiClass);
+                Method getAppInfo = pmClass.getMethod("getApplicationInfo", String.class, int.class);
+                Field metaField = aiClass.getField("metaData");
+                Class<?> bundleClass = Class.forName("android.os.Bundle");
+                Method getBool = bundleClass.getMethod("getBoolean", String.class);
+                for (Object ai : apps) {
+                    String pkg = (String) pkgField.get(ai);
+                    if (pkg == null || pkg.isEmpty()) {
+                        continue;
+                    }
+                    int flags = flagsField.getInt(ai);
+                    if ((flags & 1) != 0) {
+                        continue;
+                    }
                     String label;
                     try {
                         label = String.valueOf(getLabel.invoke(pm, ai));
@@ -77,28 +74,64 @@ public final class AppInfoDumper {
                         label = pkg;
                     }
                     label = label.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
-                    sb.append(pkg).append('\t').append(label).append('\n');
+
+                    // XP / LSPosed 模块：AndroidManifest 里声明 xposedmodule=true
+                    int xp = 0;
+                    try {
+                        Object ai2 = getAppInfo.invoke(pm, pkg, 128); // GET_META_DATA
+                        Object md = metaField.get(ai2);
+                        if (md != null) {
+                            Object v = getBool.invoke(md, "xposedmodule");
+                            if (v instanceof Boolean && ((Boolean) v).booleanValue()) {
+                                xp = 1;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        xp = 0;
+                    }
+
+                    out.print(pkg);
+                    out.print('\t');
+                    out.print(label);
+                    out.print('\t');
+                    out.println(xp);
+                    out.flush();
                     labelCount++;
+                }
+            }
+
+            if (wantIcons) {
+                File dir = new File(iconDir);
+                if (!dir.exists() && !dir.mkdirs()) {
+                    System.err.println("mkdirs failed: " + iconDir);
+                    wantIcons = false;
                 }
 
                 if (wantIcons) {
-                    try {
-                        if (dumpIcon(pm, getIcon, ai, pkg, dir)) {
-                            iconOk++;
+                    Method getIcon = pmClass.getMethod("getApplicationIcon", aiClass);
+                    for (Object ai : apps) {
+                        String pkg = (String) pkgField.get(ai);
+                        if (pkg == null || pkg.isEmpty()) {
+                            continue;
                         }
-                    } catch (Throwable t) {
-                        iconFail++;
-                        if (iconFail <= 5) {
-                            System.err.println("icon failed: " + pkg + " " + t);
+                        int flags = flagsField.getInt(ai);
+                        if ((flags & 1) != 0) {
+                            continue;
+                        }
+                        try {
+                            if (dumpIcon(pm, getIcon, ai, pkg, dir)) {
+                                iconOk++;
+                            }
+                        } catch (Throwable t) {
+                            iconFail++;
+                            if (iconFail <= 5) {
+                                System.err.println("icon failed: " + pkg + " " + t);
+                            }
                         }
                     }
                 }
             }
 
-            if (wantLabels) {
-                System.out.print(sb);
-                System.out.flush();
-            }
             System.err.println("done labels=" + labelCount + " icons=" + iconOk + " failed=" + iconFail);
         } catch (Throwable t) {
             System.err.println("appinfodumper failed: " + t);

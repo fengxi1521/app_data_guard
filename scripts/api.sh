@@ -29,7 +29,7 @@ ensure_cache_async() {
   [ -f "$CACHE_DIR/.refresh.running" ] && return 0
   local need=0 now last
   now=$(date +%s)
-  if [ ! -s "$CACHE_DIR/labels.tsv" ]; then
+  if [ "$(cat "$CACHE_DIR/labels.ver" 2>/dev/null)" != "2" ] || [ ! -s "$CACHE_DIR/labels.tsv" ]; then
     last=$(cat "$CACHE_DIR/labels.retry" 2>/dev/null || echo 0)
     [ -n "$last" ] || last=0
     if [ $((now - last)) -gt 300 ]; then
@@ -57,26 +57,54 @@ shift 2>/dev/null
 case "$cmd" in
   list)
     ensure_cache_async
+    sync_web_icons
     labels="$CACHE_DIR/labels.tsv"
     pkgfile="$CACHE_DIR/.pkglist.$$"
+    labfile="$CACHE_DIR/.pkglist.$$.lab"
+    xpfile="$CACHE_DIR/.xp.$$"
+    mgrfile="$CACHE_DIR/.mgr.$$"
     pm_user_apps > "$pkgfile"
+
     if [ -s "$labels" ]; then
-      awk -F'\t' 'NR==FNR { l[$1]=$2; next } NF { p=$1; print p "\t" (p in l ? l[p] : p) }' \
-        "$labels" "$pkgfile" > "$pkgfile.lab"
+      awk -F'\t' 'NR==FNR { l[$1]=$2; x[$1]=$3; next } NF { p=$1; print p "\t" (p in l ? l[p] : p) "\t" (p in x ? x[p] : 0) }' \
+        "$labels" "$pkgfile" > "$labfile"
     else
-      awk 'NF { print $0 "\t" $0 }' "$pkgfile" > "$pkgfile.lab"
+      awk 'NF { print $0 "\t" $0 "\t0" }' "$pkgfile" > "$labfile"
     fi
 
+    # XP 模块：优先使用 dex 读到的 xposedmodule 标记
+    : > "$xpfile"
+    awk -F'\t' '$3 == "1" { print $1 }' "$labfile" >> "$xpfile"
+    if [ ! -f "$CACHE_DIR/labels.xpcol" ]; then
+      for db in /data/adb/lspd/config/modules_config.db /data/adb/lspd/config/modules.db; do
+        [ -f "$db" ] || continue
+        tr -c '[:print:]' '\n' < "$db" 2>/dev/null | grep -oE '[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+' >> "$xpfile"
+      done
+    fi
+    awk -F'\t' 'tolower($1) ~ /(xposed|lsposed)/ || tolower($2) ~ /(xposed|lsposed)/ { print $1 }' "$labfile" >> "$xpfile"
+    awk 'NF' "$xpfile" | sort -u > "$xpfile.sorted"
+    mv -f "$xpfile.sorted" "$xpfile"
+
+    # 应用管理器：Root 管理器、应用/文件管理器
+    {
+      awk -F'\t' 'tolower($1) ~ /(kernelsu|finasu|apatch|magisk|mmrl|manager|appmanager|mt2|bin\.mt|estrongs|icebox|shelter|scene|blackbox|packageinstaller)/ { print $1 }' "$labfile" 2>/dev/null
+      awk -F'\t' 'tolower($2) ~ /(管理器|管理|安装器|应用管家|root|magisk|kernelsu|apatch|scene|冰箱|小黑屋|shelter|island)/ { print $1 }' "$labfile" 2>/dev/null
+    } | sort -u > "$mgrfile"
+
     mfile=$(moved_file)
-    while IFS='	' read -r pkg label; do
-      [ -n "$pkg" ] || continue
-      is_trigger "$pkg" && trig=1 || trig=0
-      is_target_config "$pkg" && tgt=1 || tgt=0
-      act=0
-      if [ -s "$mfile" ] && grep -Fxq "$pkg" "$mfile" 2>/dev/null; then act=1; fi
-      printf '%s\t%s\t%s\t%s\t%s\n' "$pkg" "$label" "$trig" "$tgt" "$act"
-    done < "$pkgfile.lab"
-    rm -f "$pkgfile" "$pkgfile.lab"
+    awk -F'\t' -v tf="$TRIGGER_FILE" -v gf="$TARGETS_FILE" -v mf="$mfile" -v xf="$xpfile" -v ff="$mgrfile" '
+      function load(f, a,   l) {
+        if (f == "") return
+        while ((getline l < f) > 0) { sub(/\r$/, "", l); if (l != "") a[l] = 1 }
+        close(f)
+      }
+      BEGIN { load(tf, T); load(gf, G); load(xf, X); load(ff, M); load(mf, A) }
+      NF {
+        p = $1
+        printf "%s\t%s\t%d\t%d\t%d\t%d\t%d\n", p, $2, (p in T), (p in G), (p in A), (p in X), (p in M)
+      }
+    ' "$labfile"
+    rm -f "$pkgfile" "$labfile" "$xpfile" "$mgrfile"
     ;;
 
   status)
@@ -112,6 +140,10 @@ case "$cmd" in
     printf 'restore=%s\n' "$(get_restore)"
     printf 'interval=%s\n' "$(get_interval)"
     printf 'pending=%s\n' "$(pending_count)"
+    printf 'icon_stamp=%s\n' "$(cat "$ICONS_STAMP" 2>/dev/null || echo 0)"
+    printf 'icons_ready=%s\n' "$( [ -n "$(ls -A "$ICON_DIR" 2>/dev/null)" ] && echo 1 || echo 0 )"
+    printf 'labels_ready=%s\n' "$( [ -s "$CACHE_DIR/labels.tsv" ] && echo 1 || echo 0 )"
+    printf 'labels_stamp=%s\n' "$(cat "$CACHE_DIR/labels.stamp" 2>/dev/null || echo 0)"
     ;;
 
   settrigger)
@@ -287,6 +319,7 @@ case "$cmd" in
     echo "dex_bytes=$( [ -f "$MODDIR/bin/appinfo.dex" ] && wc -c < "$MODDIR/bin/appinfo.dex" | tr -d ' ' || echo 0 )"
     echo "labels_lines=$( [ -f "$CACHE_DIR/labels.tsv" ] && wc -l < "$CACHE_DIR/labels.tsv" | tr -d ' ' || echo 0 )"
     echo "icons=$(ls -1 "$ICON_DIR" 2>/dev/null | grep -c '\.png$')"
+    echo "web_icons=$(ls -1 "$MODDIR/webroot/cache/icons" 2>/dev/null | grep -c '\.png$')"
     echo "icons_stamp=$(cat "$ICONS_STAMP" 2>/dev/null)"
     echo "appinfo_log:"
     tail -n 4 "$LOG_DIR/appinfo.log" 2>/dev/null

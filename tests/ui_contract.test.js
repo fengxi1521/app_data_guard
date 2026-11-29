@@ -20,9 +20,10 @@ const ids = [
   'dot', 'm-moved', 'm-failed', 'm-triggers', 'm-targets',
   'setup-tip', 'trigger-global-banner', 'btn-switch-trigger',
   'restore-seg', 'restore-desc', 'interval-seg', 'pending-card', 'pending-count', 'pending-restore',
-  'trigger-count', 'search-trigger', 'list-trigger',
+  'trigger-count', 'search-trigger', 'list-trigger', 'cats-trigger',
   'scope-seg', 'scope-count', 'scope-all-box', 'scope-list-box',
-  'scope-global-hint', 'list-hint', 'search-target', 'list-target',
+  'scope-global-hint', 'list-hint', 'search-target', 'list-target', 'cats-target',
+  'label-banner', 'btn-label-retry', 'label-banner-scope', 'btn-label-retry-scope',
   'btn-select-all', 'btn-select-none', 'btn-restore', 'btn-diag',
   'btn-refresh', 'modal-global', 'btn-global-cancel', 'btn-global-ok',
   'diag', 'diag-out', 'btn-diag-close', 'toast',
@@ -36,12 +37,13 @@ for (const id of ids) {
 has("'panel-'", js);
 
 for (const s of ['setmode', 'setenabled', 'setscope', 'settarget', 'settargets',
-  'setrestore', 'setinterval', 'restoreall', 'ksu.pm', 'data-icon', 'iconCache', 'loadVisibleIcons']) {
+  'setrestore', 'setinterval', 'restoreall', 'getPackagesInfo', 'data-icon', 'iconCache',
+  'applyStaticIcons', 'cache/icons/', 'applyFilters', 'data-cat']) {
   has(s, js);
 }
 
 for (const s of ['.mode-card', '.switch', '.segmented.compact', '.banner',
-  '.applist', '.tabbar']) {
+  '.applist', '.tabbar', '.cats', '.app-row.hide', '[hidden]']) {
   has(s, css);
 }
 

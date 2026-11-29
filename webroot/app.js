@@ -2,12 +2,13 @@
   'use strict';
 
   var BASES = [
-    '/data/adb/modules/app_data_guard',
-    '/data/adb/modules_update/app_data_guard'
+    '/data/adb/modules_update/app_data_guard',
+    '/data/adb/modules/app_data_guard'
   ];
 
   var BASE = null;
   var apps = [];
+  var appMap = {};
   var excludes = [];
   var st = {};
   var mode = 'trigger';
@@ -18,18 +19,23 @@
   var intervalSec = 3;
   var pendingCount = 0;
   var tab = 'status';
+  var cats = { trigger: 'all', target: 'all' };
 
   var busy = {};
   var iconCache = {};
-  var iconLoading = {};
-  var iconTries = {};
-  var iconFailed = {};
+  var iconFallbackTried = {};
+  var iconFallbackQueue = [];
+  var iconFallbackTimer = null;
+
+  var iconsReady = false;
+  var iconStamp = '0';
+  var labelsStamp = '0';
+  var lastExcludeKey = null;
 
   var cbCounter = 0;
   var pollTimer = null;
   var polling = false;
   var pendingGlobal = null;
-  var pollFail = 0;
 
   function $(id) { return document.getElementById(id); }
   function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
@@ -51,10 +57,7 @@
     return s ? s.charAt(0).toUpperCase() : '?';
   }
 
-  function findApp(pkg) {
-    for (var i = 0; i < apps.length; i++) if (apps[i].pkg === pkg) return apps[i];
-    return null;
-  }
+  function findApp(pkg) { return appMap[pkg] || null; }
 
   var toastTimer = null;
   function toast(msg) {
@@ -154,7 +157,7 @@
     }, Promise.resolve(null));
   }
 
-  function lines(out) {
+  function outLines(out) {
     return String(out || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
   }
 
@@ -169,7 +172,9 @@
         label: p[1] || p[0],
         trigger: p[2] === '1',
         target: p[3] === '1',
-        active: p[4] === '1'
+        active: p[4] === '1',
+        xp: p[5] === '1',
+        mgr: p[6] === '1'
       });
     });
     list.sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'zh'); });
@@ -185,19 +190,20 @@
     return o;
   }
 
-  // 用管理器的 pm API 补全应用名与图标（dex 不可用时也能显示）；只执行一次
+  // 用管理器的应用信息接口补全名称与图标（dex 不可用时也能显示）
   var pmDone = false;
   function enrichLabels(force) {
-    if (!window.ksu || (pmDone && !force)) return;
+    var b = bridge();
+    if (!b || (pmDone && !force)) return;
     var fn = null;
     var thisArg = null;
     try {
-      if (ksu.pm && typeof ksu.pm.getPackagesInfo === 'function') {
-        fn = ksu.pm.getPackagesInfo;
-        thisArg = ksu.pm;
-      } else if (typeof ksu.getPackagesInfo === 'function') {
-        fn = ksu.getPackagesInfo;
-        thisArg = ksu;
+      if (b.pm && typeof b.pm.getPackagesInfo === 'function') {
+        fn = b.pm.getPackagesInfo;
+        thisArg = b.pm;
+      } else if (typeof b.getPackagesInfo === 'function') {
+        fn = b.getPackagesInfo;
+        thisArg = b;
       }
     } catch (e) { return; }
     if (!fn) return;
@@ -261,8 +267,8 @@
         $('hero-session').textContent = h.label;
       }
     }
-    applyCachedIcons();
-    loadVisibleIcons(tab === 'trigger' ? $('list-trigger') : (tab === 'scope' ? $('list-target') : null));
+    applyStaticIcons(false);
+    updateLabelBanner();
   }
 
   function debounce(fn, ms) {
@@ -279,61 +285,159 @@
       String(a.pkg).toLowerCase().indexOf(q) >= 0;
   }
 
+  function iconUrl(pkg) {
+    return 'cache/icons/' + pkg + '.png?v=' + (iconStamp || '0');
+  }
+
+  function bindIcon(img, pkg) {
+    if (img.getAttribute('data-bound') === '1') return;
+    img.setAttribute('data-bound', '1');
+    img.onload = function () {
+      if (img.parentNode) img.parentNode.classList.add('has-icon');
+    };
+    img.onerror = function () {
+      if (img.parentNode) img.parentNode.classList.remove('has-icon');
+      if (iconCache[pkg]) delete iconCache[pkg];
+      queueIconFallback(pkg);
+    };
+  }
+
+  function applyIcon(pkg) {
+    var url = iconCache[pkg];
+    if (!url) return;
+    var imgs = $$('img[data-icon]');
+    for (var i = 0; i < imgs.length; i++) {
+      if (imgs[i].getAttribute('data-pkg') !== pkg) continue;
+      bindIcon(imgs[i], pkg);
+      if (imgs[i].getAttribute('src') !== url) imgs[i].src = url;
+    }
+  }
+
+  // 静态图标地址加载失败时，少量批量回退到 base64（不随滚动触发）
+  function queueIconFallback(pkg) {
+    if (iconCache[pkg] || iconFallbackTried[pkg]) return;
+    iconFallbackTried[pkg] = 1;
+    if (iconFallbackQueue.indexOf(pkg) < 0) iconFallbackQueue.push(pkg);
+    if (!iconFallbackTimer) iconFallbackTimer = setTimeout(flushIconFallback, 350);
+  }
+
+  function flushIconFallback() {
+    iconFallbackTimer = null;
+    var batch = iconFallbackQueue.splice(0, 10);
+    if (!batch.length) return;
+
+    api('icon ' + batch.join(' '), 30000).then(function (out) {
+      var got = {};
+      String(out || '').split('\n').forEach(function (line) {
+        var i = line.indexOf('\t');
+        if (i <= 0) return;
+        var pkg = line.slice(0, i);
+        var b64 = line.slice(i + 1).replace(/\s+/g, '');
+        if (!b64) return;
+        iconCache[pkg] = 'data:image/png;base64,' + b64;
+        got[pkg] = 1;
+        applyIcon(pkg);
+      });
+      batch.forEach(function (p) { if (!got[p]) delete iconFallbackTried[p]; });
+    }).catch(function () {}).then(function () {
+      if (iconFallbackQueue.length) iconFallbackTimer = setTimeout(flushIconFallback, 350);
+    });
+  }
+
+  function applyStaticIcons(force) {
+    var imgs = $$('img[data-icon]');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var pkg = img.getAttribute('data-pkg');
+      if (!pkg) continue;
+      var url = iconCache[pkg] || (iconsReady ? iconUrl(pkg) : '');
+      if (!url) continue;
+      if (!force && img.getAttribute('src')) continue;
+      if (img.getAttribute('src') === url) continue;
+      bindIcon(img, pkg);
+      img.src = url;
+    }
+  }
+
   function rowHtml(a, kind) {
     var checked = kind === 'trigger' ? a.trigger : a.target;
     var disabled = kind === 'target' && mode === 'trigger' && a.trigger;
     var badge = '';
-    if (disabled) badge = ' · 触发应用';
-    else if (a.active) badge = ' · 已清理';
+    if (disabled) badge = '触发应用';
+    else if (a.active) badge = '已清理';
 
     return '<div class="app-row' + (checked ? ' on' : '') + (disabled ? ' disabled' : '') +
-      '" data-pkg="' + esc(a.pkg) + '" data-kind="' + kind + '">' +
+      '" data-pkg="' + esc(a.pkg) + '" data-kind="' + kind + '" data-on="' + (checked ? '1' : '0') + '"' +
+      (disabled ? ' data-disabled="1"' : '') + '>' +
       '<div class="app-icon" style="--h:' + hueOf(a.pkg) + '">' +
       '<span class="letter">' + esc(initial(a.label)) + '</span>' +
-      '<img data-icon data-pkg="' + esc(a.pkg) + '" alt="">' +
+      '<img data-icon data-pkg="' + esc(a.pkg) + '" alt="" loading="lazy" decoding="async">' +
       '</div>' +
       '<div class="app-meta"><div class="app-name">' + esc(a.label) + '</div>' +
-      '<div class="app-pkg">' + esc(a.pkg) + badge + '</div></div>' +
+      '<div class="app-pkg">' + esc(a.pkg) + (badge ? ' · ' + esc(badge) : '') + '</div></div>' +
       '<span class="check' + (checked ? ' on' : '') + '"></span>' +
       '</div>';
   }
 
-  function emptyHtml(text) {
-    return '<div class="empty">' + esc(text) + '</div>';
+  function listElOf(kind) { return $(kind === 'trigger' ? 'list-trigger' : 'list-target'); }
+  function searchOf(kind) { return $(kind === 'trigger' ? 'search-trigger' : 'search-target'); }
+
+  function renderList(kind) {
+    var el = listElOf(kind);
+    var html = apps.map(function (a) { return rowHtml(a, kind); }).join('');
+    el.innerHTML = html + '<div class="empty" id="empty-' + kind + '" hidden></div>';
+    applyFilters(kind);
+    applyStaticIcons(false);
+    updateCounts();
   }
 
-  function updateRowState(a, kind) {
-    var checked = kind === 'trigger' ? a.trigger : a.target;
-    var rows = $$('.app-row[data-kind="' + kind + '"]');
+  function applyFilters(kind) {
+    var el = listElOf(kind);
+    if (!el) return;
+    var q = (searchOf(kind).value || '').trim().toLowerCase();
+    var cat = cats[kind] || 'all';
+    var rows = el.getElementsByClassName('app-row');
+    var visible = 0;
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute('data-pkg') !== a.pkg) continue;
-      rows[i].classList.toggle('on', checked);
-      var chk = rows[i].querySelector('.check');
-      if (chk) chk.classList.toggle('on', checked);
+      var a = findApp(rows[i].getAttribute('data-pkg'));
+      if (!a) continue;
+      var show = true;
+      if (cat === 'xp') show = !!a.xp;
+      else if (cat === 'mgr') show = !!a.mgr;
+      else if (cat === 'sel') show = kind === 'trigger' ? a.trigger : a.target;
+      if (show && q) show = matches(a, q);
+      rows[i].classList.toggle('hide', !show);
+      if (show) visible++;
+    }
+    var empty = $('empty-' + kind);
+    if (empty) {
+      empty.hidden = visible > 0;
+      empty.textContent = visible > 0 ? '' : (apps.length ? '没有匹配的应用' : '未读取到用户应用');
     }
   }
 
-  function renderTriggerList() {
-    var q = ($('search-trigger').value || '').trim().toLowerCase();
-    var list = apps.filter(function (a) { return matches(a, q); });
-    list.sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'zh'); });
-    var el = $('list-trigger');
-    el.innerHTML = list.length ? list.map(function (a) { return rowHtml(a, 'trigger'); }).join('') : emptyHtml(apps.length ? '没有匹配的应用' : '未读取到用户应用');
-    $('trigger-count').textContent = '已选 ' + apps.filter(function (a) { return a.trigger; }).length + ' 个';
-    $('trigger-global-banner').classList.toggle('hidden', mode !== 'global');
-    loadVisibleIcons(el);
+  function updateCounts() {
+    var n = apps.filter(function (a) { return a.trigger; }).length;
+    $('trigger-count').textContent = '已选 ' + n + ' 个';
   }
 
-  function renderTargetList() {
-    var q = ($('search-target').value || '').trim().toLowerCase();
-    var list = apps.filter(function (a) { return matches(a, q); });
-    var el = $('list-target');
-    el.innerHTML = list.length ? list.map(function (a) { return rowHtml(a, 'target'); }).join('') : emptyHtml(apps.length ? '没有匹配的应用' : '未读取到用户应用');
-    loadVisibleIcons(el);
+  function updateLabelBanner() {
+    var labeled = 0;
+    for (var i = 0; i < apps.length; i++) {
+      if (apps[i].label && apps[i].label !== apps[i].pkg) labeled++;
+    }
+    var show = apps.length > 0 && labeled === 0;
+    ['label-banner', 'label-banner-scope'].forEach(function (id) {
+      var el = $(id);
+      if (el) el.classList.toggle('hidden', !show);
+    });
   }
 
   function renderExcludes() {
     $('exclude-count').textContent = excludes.length + ' 个';
+    var key = excludes.join('\n');
+    if (key === lastExcludeKey) return;
+    lastExcludeKey = key;
     var chips = excludes.slice(0, 12).map(function (pkg) {
       var a = findApp(pkg);
       return '<span class="chip-item">' + esc(a ? a.label : pkg) + '</span>';
@@ -373,8 +477,15 @@
     $('hero-app-pkg').textContent = a.pkg;
     var img = $('hero-img');
     img.setAttribute('data-pkg', a.pkg);
-    if (iconCache[a.pkg]) applyIcon(a.pkg);
-    else loadIcons([a.pkg]);
+    var url = iconCache[a.pkg] || (iconsReady ? iconUrl(a.pkg) : '');
+    if (!url) return;
+    bindIcon(img, a.pkg);
+    if (img.getAttribute('src') !== url) img.src = url;
+  }
+
+  function setText(id, v) {
+    var el = $(id);
+    if (el && el.textContent !== String(v)) el.textContent = String(v);
   }
 
   function applyStatus() {
@@ -390,59 +501,68 @@
     if ([0, 3, 5, 10, 30, 60].indexOf(intervalSec) < 0) intervalSec = 3;
     pendingCount = parseInt(st.pending || '0', 10) || 0;
 
-    $('restore-desc').textContent = restoreMode === 'manual'
+    var newStamp = st.icon_stamp || '0';
+    var newReady = st.icons_ready === '1';
+    var stampChanged = newStamp !== iconStamp;
+    iconStamp = newStamp;
+    iconsReady = newReady;
+    labelsStamp = st.labels_stamp || labelsStamp;
+    if (stampChanged || newReady) applyStaticIcons(stampChanged);
+
+    setText('restore-desc', restoreMode === 'manual'
       ? '会话结束后保留备份，需手动点「立即还原」'
-      : '会话结束后自动还原数据';
+      : '会话结束后自动还原数据');
     $$('#restore-seg button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-restore') === restoreMode);
     });
     $$('#interval-seg button').forEach(function (b) {
       b.classList.toggle('active', parseInt(b.getAttribute('data-interval'), 10) === intervalSec);
     });
-    $('pending-count').textContent = String(pendingCount);
+    setText('pending-count', pendingCount);
     $('pending-card').classList.toggle('hidden', pendingCount <= 0);
 
     $('dot').className = 'dot ' + (daemon ? 'ok' : 'bad');
-    $('mode-desc').textContent = mode === 'global' ? '无需进入应用，持续清理指定名单' : '触发应用运行时清理其他应用';
+    setText('mode-desc', mode === 'global' ? '无需进入应用，持续清理指定名单' : '触发应用运行时清理其他应用');
+    $('trigger-global-banner').classList.toggle('hidden', mode !== 'global');
 
     $$('#mode-seg button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mode') === mode);
     });
 
-    $('m-moved').textContent = st.moved || '0';
-    $('m-failed').textContent = st.failed || '0';
-    $('m-triggers').textContent = st.triggers || '0';
-    $('m-targets').textContent = st.targets || '0';
+    setText('m-moved', st.moved || '0');
+    setText('m-failed', st.failed || '0');
+    setText('m-triggers', st.triggers || '0');
+    setText('m-targets', st.targets || '0');
 
     if (mode === 'global') {
       $('hero-trigger-box').classList.add('hidden');
       $('hero-global-box').classList.remove('hidden');
       setHeroApp(null);
-      $('hero-title').textContent = daemon ? (enabled ? (globalActive ? '全局清理中' : '正在启动…') : '全局模式') : '守护进程未运行';
-      $('hero-chip').textContent = '全局';
-      $('global-title').textContent = enabled ? (globalActive ? '已开启' : '正在启动…') : '已关闭';
-      $('global-sub').textContent = enabled
+      setText('hero-title', daemon ? (enabled ? (globalActive ? '全局清理中' : '正在启动…') : '全局模式') : '守护进程未运行');
+      setText('hero-chip', '全局');
+      setText('global-title', enabled ? (globalActive ? '已开启' : '正在启动…') : '已关闭');
+      setText('global-sub', enabled
         ? ('持续清理 ' + (st.targets || '0') + ' 个应用 · 关闭后还原')
-        : '开启后无需进入应用，持续清理指定名单';
+        : '开启后无需进入应用，持续清理指定名单');
       $('global-toggle').classList.toggle('on', enabled);
       $('global-toggle').setAttribute('aria-checked', enabled ? 'true' : 'false');
     } else {
       $('hero-global-box').classList.add('hidden');
       $('hero-trigger-box').classList.remove('hidden');
-      $('hero-title').textContent = daemon ? '守护进程运行中' : '守护进程未运行';
-      $('hero-chip').textContent = scope === 'list' ? '指定名单' : '全部其他';
+      setText('hero-title', daemon ? '守护进程运行中' : '守护进程未运行');
+      setText('hero-chip', scope === 'list' ? '指定名单' : '全部其他');
 
       var trigPkg = st.session_trigger || '';
       var trig = findApp(trigPkg);
       if (trigPkg) {
-        $('hero-session').textContent = trig ? trig.label : trigPkg;
-        $('hero-sub').textContent = phase === 'trigger'
+        setText('hero-session', trig ? trig.label : trigPkg);
+        setText('hero-sub', phase === 'trigger'
           ? ('已清理 ' + (st.moved || '0') + ' 个应用，完全退出后还原')
-          : '会话准备中';
+          : '会话准备中');
         setHeroApp({ pkg: trigPkg, label: trig ? trig.label : trigPkg });
       } else {
-        $('hero-session').textContent = '未触发';
-        $('hero-sub').textContent = daemon ? '等待进入触发应用' : '刷入模块后需要重启一次';
+        setText('hero-session', '未触发');
+        setText('hero-sub', daemon ? '等待进入触发应用' : '刷入模块后需要重启一次');
         setHeroApp(null);
       }
     }
@@ -456,17 +576,16 @@
       tip = '清理名单为空。到「清理」勾选应用后再开启全局清理。';
     }
     var tipEl = $('setup-tip');
-    tipEl.textContent = tip;
+    setText('setup-tip', tip);
     tipEl.classList.toggle('hidden', !tip);
   }
 
   function renderAll() {
     applyStatus();
-    renderTriggerList();
-    renderTargetList();
+    renderList('trigger');
+    renderList('target');
     renderScopeUI();
-    applyCachedIcons();
-    loadVisibleIcons(tab === 'trigger' ? $('list-trigger') : (tab === 'scope' ? $('list-target') : null));
+    updateLabelBanner();
   }
 
   function loadAll() {
@@ -477,106 +596,27 @@
       api('excludes').catch(function () { return ''; })
     ]).then(function (r) {
       apps = parseList(r[0]);
+      appMap = {};
+      apps.forEach(function (a) { appMap[a.pkg] = a; });
       st = parseStatus(r[1]);
-      excludes = lines(r[2]);
-      enrichLabels();
+      excludes = outLines(r[2]);
+      lastExcludeKey = null;
       renderAll();
-      pollFail = 0;
-    });
-  }
-
-  function applyCachedIcons() {
-    $$('img[data-icon]').forEach(function (img) {
-      var pkg = img.getAttribute('data-pkg');
-      if (pkg && iconCache[pkg]) applyIcon(pkg);
-    });
-  }
-
-  function applyIcon(pkg) {
-    var url = iconCache[pkg];
-    if (!url) return;
-    $$('img[data-icon]').forEach(function (img) {
-      if (img.getAttribute('data-pkg') !== pkg) return;
-      var parent = img.parentNode;
-      img.onload = function () { parent.classList.add('has-icon'); };
-      img.onerror = function () {
-        parent.classList.remove('has-icon');
-        delete iconCache[pkg];
-        iconFailed[pkg] = 1;
-      };
-      if (img.getAttribute('src') !== url) img.src = url;
-      if (img.complete && img.naturalWidth > 0) parent.classList.add('has-icon');
-    });
-  }
-
-  function visiblePkgs(listEl) {
-    if (!listEl || !listEl.clientHeight) return [];
-    var rows = listEl.querySelectorAll('.app-row');
-    var top = listEl.scrollTop;
-    var bottom = top + listEl.clientHeight;
-    var out = [];
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      var t = r.offsetTop;
-      if (t + r.offsetHeight >= top - 30 && t <= bottom + 30) {
-        out.push(r.getAttribute('data-pkg'));
-      }
-    }
-    return out;
-  }
-
-  function loadVisibleIcons(listEl) {
-    loadIcons(visiblePkgs(listEl));
-  }
-
-  function loadIcons(pkgs) {
-    var need = [];
-    var seen = {};
-    (pkgs || []).forEach(function (p) {
-      if (!p || seen[p]) return;
-      seen[p] = 1;
-      if (iconCache[p] || iconLoading[p]) return;
-      if (iconFailed[p] && (iconTries[p] || 0) >= 5) return;
-      need.push(p);
-    });
-    need = need.slice(0, 6);
-    if (!need.length) return;
-    need.forEach(function (p) { iconLoading[p] = 1; });
-
-    api('icon ' + need.join(' ')).then(function (out) {
-      var got = {};
-      String(out || '').split('\n').forEach(function (line) {
-        var i = line.indexOf('\t');
-        if (i <= 0) return;
-        var pkg = line.slice(0, i);
-        var b64 = line.slice(i + 1).replace(/\s+/g, '');
-        if (!b64) return;
-        iconCache[pkg] = 'data:image/png;base64,' + b64;
-        got[pkg] = 1;
-        applyIcon(pkg);
-      });
-      need.forEach(function (p) {
-        if (got[p]) return;
-        iconTries[p] = (iconTries[p] || 0) + 1;
-        if (iconTries[p] >= 3) iconFailed[p] = 1;
-      });
-    }).catch(function () {
-      need.forEach(function (p) {
-        iconTries[p] = (iconTries[p] || 0) + 1;
-      });
-    }).then(function () {
-      need.forEach(function (p) { delete iconLoading[p]; });
+      enrichLabels();
     });
   }
 
   function retryVisibleIcons() {
-    if (tab === 'trigger') loadVisibleIcons($('list-trigger'));
-    else if (tab === 'scope') loadVisibleIcons($('list-target'));
+    applyStaticIcons(true);
   }
 
   function resetIconFailures() {
-    iconFailed = {};
-    iconTries = {};
+    iconFallbackTried = {};
+    iconFallbackQueue = [];
+    if (iconFallbackTimer) {
+      clearTimeout(iconFallbackTimer);
+      iconFallbackTimer = null;
+    }
   }
 
   function switchTab(t) {
@@ -587,8 +627,28 @@
     ['status', 'trigger', 'scope'].forEach(function (name) {
       $('panel-' + name).classList.toggle('active', name === t);
     });
-    if (t === 'trigger') loadVisibleIcons($('list-trigger'));
-    if (t === 'scope') loadVisibleIcons($('list-target'));
+    if (t === 'trigger' || t === 'scope') applyStaticIcons(false);
+  }
+
+  function updateRowState(a, kind) {
+    var checked = kind === 'trigger' ? a.trigger : a.target;
+    var rows = $$('.app-row[data-kind="' + kind + '"]');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-pkg') !== a.pkg) continue;
+      rows[i].classList.toggle('on', checked);
+      rows[i].setAttribute('data-on', checked ? '1' : '0');
+      var chk = rows[i].querySelector('.check');
+      if (chk) chk.classList.toggle('on', checked);
+    }
+  }
+
+  function syncTargetDisabled(a) {
+    var row = document.querySelector('.app-row[data-kind="target"][data-pkg="' + a.pkg + '"]');
+    if (!row) return;
+    var dis = mode === 'trigger' && a.trigger;
+    row.classList.toggle('disabled', dis);
+    if (dis) row.setAttribute('data-disabled', '1');
+    else row.removeAttribute('data-disabled');
   }
 
   function toggleTrigger(pkg) {
@@ -598,14 +658,18 @@
     busy[pkg] = 1;
     a.trigger = on;
     updateRowState(a, 'trigger');
-    $('trigger-count').textContent = '已选 ' + apps.filter(function (x) { return x.trigger; }).length + ' 个';
+    syncTargetDisabled(a);
+    updateCounts();
+    applyFilters('trigger');
     renderScopeUI();
     api('settrigger ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
       if (mode === 'global') toast('已保存，切换回触发模式后生效');
     }).catch(function (e) {
       a.trigger = !on;
       updateRowState(a, 'trigger');
-      $('trigger-count').textContent = '已选 ' + apps.filter(function (x) { return x.trigger; }).length + ' 个';
+      syncTargetDisabled(a);
+      updateCounts();
+      applyFilters('trigger');
       toast(e && e.message ? e.message : '设置失败');
     }).then(function () { delete busy[pkg]; });
   }
@@ -622,11 +686,14 @@
     a.target = on;
     updateRowState(a, 'target');
     renderScopeUI();
+    applyFilters('target');
     api('settarget ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
       if (mode === 'global' && enabled) toast(on ? '已加入并清理' : '已移出并还原');
     }).catch(function (e) {
       a.target = !on;
       updateRowState(a, 'target');
+      renderScopeUI();
+      applyFilters('target');
       toast(e && e.message ? e.message : '设置失败');
     }).then(function () { delete busy[pkg]; });
   }
@@ -763,22 +830,18 @@
   function doRefresh(manual) {
     if (manual) toast('正在后台读取应用信息…');
     pmDone = false;
+    resetIconFailures();
     api('refresh', 20000).catch(function () {
       if (manual) toast('刷新仍在后台进行');
     });
-    [4000, 15000, 35000].forEach(function (ms) {
-      setTimeout(function () {
-        if (manual && ms === 15000) toast('正在刷新应用信息…');
-        resetIconFailures();
-        loadAll().catch(function () {});
-      }, ms);
-    });
+    setTimeout(function () { loadAll().catch(function () {}); }, 1200);
+    setTimeout(function () { loadAll().catch(function () {}); }, 8000);
   }
 
   function showDiag() {
     $('diag').classList.remove('hidden');
     $('diag-out').textContent = '读取中…';
-    var pmInfo = 'pm=' + (window.ksu && (window.ksu.pm || window.ksu.getPackagesInfo) ? 1 : 0) +
+    var pmInfo = 'pm=' + (bridge() && (bridge().pm || bridge().getPackagesInfo) ? 1 : 0) +
       ' labeled=' + apps.filter(function (a) { return a.label !== a.pkg; }).length +
       ' icons_mem=' + Object.keys(iconCache).length + '\n';
     api('diag', 30000).then(function (out) {
@@ -795,13 +858,19 @@
       polling = true;
       api('status').then(function (out) {
         var prevMode = mode;
+        var prevLabels = labelsStamp;
+        var prevIcons = iconsReady;
         st = parseStatus(out);
+        var newLabels = st.labels_stamp || prevLabels;
+        var newIcons = st.icons_ready === '1';
+        var changed = st.mode !== prevMode || newLabels !== prevLabels || (newIcons && !prevIcons);
         applyStatus();
-        renderScopeUI();
-        if (st.mode !== prevMode) loadAll().catch(function () {});
-      }).catch(function () {
-        pollFail++;
-      }).then(function () { polling = false; });
+        if (changed) {
+          loadAll().catch(function () {});
+        } else {
+          renderScopeUI();
+        }
+      }).catch(function () {}).then(function () { polling = false; });
     }, 5000);
   }
 
@@ -842,29 +911,40 @@
     $('btn-global-ok').addEventListener('click', confirmGlobal);
     $('btn-refresh').addEventListener('click', function () { doRefresh(true); });
 
-    $('search-trigger').addEventListener('input', debounce(renderTriggerList, 160));
-    $('search-target').addEventListener('input', debounce(renderTargetList, 160));
+    ['trigger', 'target'].forEach(function (kind) {
+      var catsEl = $(kind === 'trigger' ? 'cats-trigger' : 'cats-target');
+      if (catsEl) {
+        catsEl.addEventListener('click', function (e) {
+          var btn = e.target;
+          while (btn && btn !== catsEl && !btn.getAttribute('data-cat')) btn = btn.parentNode;
+          if (!btn || btn === catsEl) return;
+          cats[kind] = btn.getAttribute('data-cat');
+          $$('#' + catsEl.id + ' button').forEach(function (b) {
+            b.classList.toggle('active', b.getAttribute('data-cat') === cats[kind]);
+          });
+          applyFilters(kind);
+        });
+      }
+      var search = $(kind === 'trigger' ? 'search-trigger' : 'search-target');
+      search.addEventListener('input', debounce(function () { applyFilters(kind); }, 120));
+    });
+
+    ['btn-label-retry', 'btn-label-retry-scope'].forEach(function (id) {
+      var b = $(id);
+      if (b) b.addEventListener('click', function () { doRefresh(true); });
+    });
 
     document.addEventListener('click', function (e) {
       var row = closestRow(e.target);
       if (!row) return;
       var pkg = row.getAttribute('data-pkg');
       var kind = row.getAttribute('data-kind');
-      if (row.classList.contains('disabled')) {
+      if (row.getAttribute('data-disabled') === '1') {
         toast('触发应用自身不会被清理');
         return;
       }
       if (kind === 'trigger') toggleTrigger(pkg);
       else toggleTarget(pkg);
-    });
-
-    ['list-trigger', 'list-target'].forEach(function (id) {
-      var el = $(id);
-      var timer = null;
-      el.addEventListener('scroll', function () {
-        clearTimeout(timer);
-        timer = setTimeout(function () { loadVisibleIcons(el); }, 150);
-      });
     });
 
     document.addEventListener('visibilitychange', function () {
@@ -883,13 +963,11 @@
       if (!b) {
         $('hero-title').textContent = '模块脚本未生效';
         $('hero-sub').textContent = '请确认模块已刷入并重启手机';
-        $('list-trigger').innerHTML = emptyHtml('未找到模块脚本目录');
-        $('list-target').innerHTML = emptyHtml('未找到模块脚本目录');
+        $('list-trigger').innerHTML = '<div class="empty">未找到模块脚本目录</div>';
+        $('list-target').innerHTML = '<div class="empty">未找到模块脚本目录</div>';
         return;
       }
-      loadAll().then(function () {
-        doRefresh(false);
-      }).catch(function (e) {
+      loadAll().catch(function (e) {
         toast(e && e.message ? e.message : '加载失败');
       });
       startPoll();

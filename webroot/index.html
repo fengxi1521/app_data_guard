@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css?v=131">
+<link rel="stylesheet" href="style.css?v=140">
 </head>
 <body>
 <div class="app">
@@ -139,9 +139,19 @@
         <div>当前是全局模式，触发应用不会生效</div>
         <button class="mini-btn" id="btn-switch-trigger">切换到触发模式</button>
       </div>
+      <div class="banner hidden" id="label-banner">
+        <div>应用名称尚未生成，可点刷新重新读取</div>
+        <button class="mini-btn" id="btn-label-retry">重试</button>
+      </div>
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
         <input id="search-trigger" type="search" placeholder="搜索应用名称或包名" autocomplete="off">
+      </div>
+      <div class="cats" id="cats-trigger">
+        <button data-cat="all" class="active">全部</button>
+        <button data-cat="xp">XP模块</button>
+        <button data-cat="mgr">应用管理器</button>
+        <button data-cat="sel">已选</button>
       </div>
       <div class="applist card" id="list-trigger"></div>
     </section>
@@ -189,6 +199,16 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
           <input id="search-target" type="search" placeholder="搜索应用名称或包名" autocomplete="off">
         </div>
+        <div class="cats" id="cats-target">
+          <button data-cat="all" class="active">全部</button>
+          <button data-cat="xp">XP模块</button>
+          <button data-cat="mgr">应用管理器</button>
+          <button data-cat="sel">已选</button>
+        </div>
+        <div class="banner hidden" id="label-banner-scope">
+          <div>应用名称尚未生成，可点刷新重新读取</div>
+          <button class="mini-btn" id="btn-label-retry-scope">重试</button>
+        </div>
         <div class="applist card" id="list-target"></div>
       </div>
     </section>
@@ -233,6 +253,6 @@
   </div>
 </div>
 
-<script src="app.js?v=131"></script>
+<script src="app.js?v=140"></script>
 </body>
 </html>

@@ -50,6 +50,26 @@ TARGETS_CACHE="$CACHE_DIR/targets.txt"
 GLOBAL_TARGETS_CACHE="$CACHE_DIR/global_targets.txt"
 ICONS_STAMP="$CACHE_DIR/icons.stamp"
 
+# 图标以静态文件形式提供给 WebUI，避免逐张 base64 走 shell 造成的卡顿
+sync_web_icons() {
+  local a b d w
+  a=$(ls -1 "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
+  [ -n "$a" ] || a=0
+  [ "$a" -gt 0 ] || return 0
+  for w in "$MODDIR/webroot" /data/adb/modules/app_data_guard/webroot \
+           /data/adb/modules_update/app_data_guard/webroot; do
+    [ -d "$w" ] || continue
+    d="$w/cache/icons"
+    b=$(ls -1 "$d"/*.png 2>/dev/null | wc -l | tr -d ' ')
+    [ -n "$b" ] || b=0
+    [ "$b" = "$a" ] && continue
+    mkdir -p "$d" 2>/dev/null || continue
+    rm -f "$d"/*.png 2>/dev/null
+    cp -f "$ICON_DIR"/*.png "$d/" 2>/dev/null
+    chmod 644 "$d"/*.png 2>/dev/null
+  done
+}
+
 # 轮询间隔（秒）
 POLL_SESSION=3
 POLL_IDLE=3

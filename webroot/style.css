@@ -52,6 +52,7 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -125,7 +126,7 @@ body {
 #scope-list-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #scope-all-box { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 #scope-all-box::-webkit-scrollbar { display: none; }
-.section-head, .section-desc, .search, .segmented, .row-actions, .tip, .actions, .note { flex: none; }
+.section-head, .section-desc, .search, .segmented, .row-actions, .tip, .actions, .note, .banner, .cats { flex: none; }
 
 @keyframes fade {
   from { opacity: 0; transform: translateY(6px); }
@@ -395,10 +396,39 @@ body {
 .search input::placeholder { color: var(--muted-2); }
 .search svg { width: 18px; height: 18px; flex: none; }
 
+.cats {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 1px 0 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cats::-webkit-scrollbar { display: none; }
+.cats button {
+  flex: none;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.cats button.active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
 .applist {
   flex: 1;
-  min-height: calc(var(--row-h) * 2);
-  max-height: calc(var(--row-h) * 6 + 16px);
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
@@ -416,8 +446,11 @@ body {
   gap: 12px;
   padding: 0 14px;
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-h);
   transition: background .15s;
 }
+.app-row.hide { display: none; }
 .app-row + .app-row::before {
   content: "";
   position: absolute;
@@ -598,8 +631,6 @@ body {
   justify-content: center;
   padding: 18px;
   background: rgba(10, 16, 28, .42);
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
 }
 .modal.hidden { display: none; }
 .sheet {

@@ -21,3 +21,12 @@ if [ -d "$MODPATH/scripts" ]; then chmod 0755 "$MODPATH"/scripts/*.sh 2>/dev/nul
 if [ -f "$MODPATH/bin/appinfo.dex" ]; then chmod 0644 "$MODPATH/bin/appinfo.dex"; fi
 
 ui_print "- 安装完成，重启后在模块页面打开 WebUI 选择应用"
+
+# 安装阶段先在后台生成应用名/图标缓存，打开 WebUI 时无需等待
+if [ -f "$MODPATH/bin/appinfo.dex" ]; then
+  if command -v nohup >/dev/null 2>&1; then
+    nohup sh "$MODPATH/scripts/appinfo.sh" all >/dev/null 2>&1 &
+  else
+    ( sh "$MODPATH/scripts/appinfo.sh" all >/dev/null 2>&1 ) &
+  fi
+fi
