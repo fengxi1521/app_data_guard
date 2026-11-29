@@ -182,9 +182,10 @@
     return o;
   }
 
-  // 用 KSU/FinaSU 的 pm API 补全应用名，dex 不可用时也能显示名字
-  function enrichLabels() {
-    if (!window.ksu) return;
+  // 用管理器的 pm API 补全应用名与图标（dex 不可用时也能显示）；只执行一次
+  var pmDone = false;
+  function enrichLabels(force) {
+    if (!window.ksu || (pmDone && !force)) return;
     var fn = null;
     var thisArg = null;
     try {
@@ -198,20 +199,75 @@
     } catch (e) { return; }
     if (!fn) return;
 
-    var list;
+    var ret;
     try {
-      list = fn.call(thisArg, apps.map(function (a) { return a.pkg; }));
-      if (typeof list === 'string') list = JSON.parse(list);
+      ret = fn.call(thisArg, apps.map(function (a) { return a.pkg; }));
     } catch (e) { return; }
-    if (!list || !list.length) return;
+    if (typeof ret === 'string') {
+      try { ret = JSON.parse(ret); } catch (e) { return; }
+    }
+    if (ret && typeof ret.then === 'function') {
+      ret.then(consumePm, function () {});
+      return;
+    }
+    consumePm(ret);
+  }
 
-    var map = {};
+  function consumePm(list) {
+    if (!list) return;
+    if (!Array.isArray(list)) {
+      list = list.packages || list.data || list.list || [];
+    }
+    if (!list || !list.length) return;
     list.forEach(function (x) {
-      if (x && x.packageName && x.appLabel) map[x.packageName] = String(x.appLabel);
+      if (!x) return;
+      var pkg = x.packageName || x.pkg || x.package;
+      if (!pkg) return;
+      var label = x.appLabel || x.label || x.appName || x.name;
+      if (label) {
+        var a = findApp(pkg);
+        if (a) a.label = String(label);
+      }
+      var icon = x.icon || x.iconBase64 || x.appIcon || x.iconData;
+      if (typeof icon === 'string' && icon) {
+        if (icon.indexOf('data:') !== 0) {
+          icon = /^[A-Za-z0-9+\/=]+$/.test(icon.slice(0, 64)) ? ('data:image/png;base64,' + icon) : '';
+        }
+        if (icon) iconCache[pkg] = icon;
+      }
     });
-    apps.forEach(function (a) {
-      if (map[a.pkg]) a.label = map[a.pkg];
+    pmDone = true;
+    applyManagerInfo();
+  }
+
+  function applyManagerInfo() {
+    if (!apps.length) return;
+    $$('.app-row').forEach(function (r) {
+      var a = findApp(r.getAttribute('data-pkg'));
+      if (!a) return;
+      var nameEl = r.querySelector('.app-name');
+      if (nameEl && nameEl.textContent !== a.label) nameEl.textContent = a.label;
+      var letter = r.querySelector('.letter');
+      if (letter) letter.textContent = initial(a.label);
     });
+    if (mode === 'trigger') {
+      var h = findApp(st.session_trigger || '');
+      if (h) {
+        $('hero-app-name').textContent = h.label;
+        $('hero-letter').textContent = initial(h.label);
+        $('hero-session').textContent = h.label;
+      }
+    }
+    applyCachedIcons();
+    loadVisibleIcons(tab === 'trigger' ? $('list-trigger') : (tab === 'scope' ? $('list-target') : null));
+  }
+
+  function debounce(fn, ms) {
+    var timer = null;
+    return function () {
+      clearTimeout(timer);
+      timer = setTimeout(fn, ms);
+    };
   }
 
   function matches(a, q) {
@@ -243,13 +299,21 @@
     return '<div class="empty">' + esc(text) + '</div>';
   }
 
+  function updateRowState(a, kind) {
+    var checked = kind === 'trigger' ? a.trigger : a.target;
+    var rows = $$('.app-row[data-kind="' + kind + '"]');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-pkg') !== a.pkg) continue;
+      rows[i].classList.toggle('on', checked);
+      var chk = rows[i].querySelector('.check');
+      if (chk) chk.classList.toggle('on', checked);
+    }
+  }
+
   function renderTriggerList() {
     var q = ($('search-trigger').value || '').trim().toLowerCase();
     var list = apps.filter(function (a) { return matches(a, q); });
-    list.sort(function (a, b) {
-      if (a.trigger !== b.trigger) return a.trigger ? -1 : 1;
-      return String(a.label).localeCompare(String(b.label), 'zh');
-    });
+    list.sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'zh'); });
     var el = $('list-trigger');
     el.innerHTML = list.length ? list.map(function (a) { return rowHtml(a, 'trigger'); }).join('') : emptyHtml(apps.length ? '没有匹配的应用' : '未读取到用户应用');
     $('trigger-count').textContent = '已选 ' + apps.filter(function (a) { return a.trigger; }).length + ' 个';
@@ -475,14 +539,7 @@
       need.forEach(function (p) {
         if (got[p]) return;
         iconTries[p] = (iconTries[p] || 0) + 1;
-        if (iconTries[p] < 5) {
-          setTimeout(function () {
-            iconFailed[p] = 0;
-            retryVisibleIcons();
-          }, 8000);
-        } else {
-          iconFailed[p] = 1;
-        }
+        if (iconTries[p] >= 3) iconFailed[p] = 1;
       });
     }).catch(function () {
       need.forEach(function (p) {
@@ -521,14 +578,15 @@
     var on = !a.trigger;
     busy[pkg] = 1;
     a.trigger = on;
-    renderTriggerList();
+    updateRowState(a, 'trigger');
+    $('trigger-count').textContent = '已选 ' + apps.filter(function (x) { return x.trigger; }).length + ' 个';
     renderScopeUI();
     api('settrigger ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
       if (mode === 'global') toast('已保存，切换回触发模式后生效');
-      return loadAll();
     }).catch(function (e) {
       a.trigger = !on;
-      renderTriggerList();
+      updateRowState(a, 'trigger');
+      $('trigger-count').textContent = '已选 ' + apps.filter(function (x) { return x.trigger; }).length + ' 个';
       toast(e && e.message ? e.message : '设置失败');
     }).then(function () { delete busy[pkg]; });
   }
@@ -543,14 +601,13 @@
     var on = !a.target;
     busy[pkg] = 1;
     a.target = on;
-    renderTargetList();
+    updateRowState(a, 'target');
     renderScopeUI();
     api('settarget ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
       if (mode === 'global' && enabled) toast(on ? '已加入并清理' : '已移出并还原');
-      return loadAll();
     }).catch(function (e) {
       a.target = !on;
-      renderTargetList();
+      updateRowState(a, 'target');
       toast(e && e.message ? e.message : '设置失败');
     }).then(function () { delete busy[pkg]; });
   }
@@ -662,23 +719,28 @@
   }
 
   function doRefresh(manual) {
-    if (manual) toast('正在刷新应用信息…');
-    var p = api('refresh', 90000);
-    setTimeout(function () { loadAll().catch(function () {}); }, 4000);
-    setTimeout(function () {
-      resetIconFailures();
-      retryVisibleIcons();
-    }, 12000);
-    p.catch(function (e) {
+    if (manual) toast('正在后台读取应用信息…');
+    pmDone = false;
+    api('refresh', 20000).catch(function () {
       if (manual) toast('刷新仍在后台进行');
+    });
+    [4000, 15000, 35000].forEach(function (ms) {
+      setTimeout(function () {
+        if (manual && ms === 15000) toast('正在刷新应用信息…');
+        resetIconFailures();
+        loadAll().catch(function () {});
+      }, ms);
     });
   }
 
   function showDiag() {
     $('diag').classList.remove('hidden');
     $('diag-out').textContent = '读取中…';
+    var pmInfo = 'pm=' + (window.ksu && (window.ksu.pm || window.ksu.getPackagesInfo) ? 1 : 0) +
+      ' labeled=' + apps.filter(function (a) { return a.label !== a.pkg; }).length +
+      ' icons_mem=' + Object.keys(iconCache).length + '\n';
     api('diag', 30000).then(function (out) {
-      $('diag-out').textContent = 'bridge=' + bridgeName() + '\n' + out;
+      $('diag-out').textContent = 'bridge=' + bridgeName() + '\n' + pmInfo + out;
     }).catch(function (e) {
       $('diag-out').textContent = 'bridge=' + bridgeName() + '\n错误：' + (e && e.message ? e.message : e);
     });
@@ -731,8 +793,8 @@
     $('btn-global-ok').addEventListener('click', confirmGlobal);
     $('btn-refresh').addEventListener('click', function () { doRefresh(true); });
 
-    $('search-trigger').addEventListener('input', renderTriggerList);
-    $('search-target').addEventListener('input', renderTargetList);
+    $('search-trigger').addEventListener('input', debounce(renderTriggerList, 160));
+    $('search-target').addEventListener('input', debounce(renderTargetList, 160));
 
     document.addEventListener('click', function (e) {
       var row = closestRow(e.target);

@@ -23,12 +23,40 @@ failed_file() {
   if global_active; then echo "$GLOBAL_FAILED"; else echo "$FAILED_FILE"; fi
 }
 
+# 应用名/图标缓存缺失时后台生成，避免阻塞 WebUI
+ensure_cache_async() {
+  [ -f "$MODDIR/bin/appinfo.dex" ] || return 0
+  [ -f "$CACHE_DIR/.refresh.running" ] && return 0
+  local need=0 now last
+  now=$(date +%s)
+  if [ ! -s "$CACHE_DIR/labels.tsv" ]; then
+    last=$(cat "$CACHE_DIR/labels.retry" 2>/dev/null || echo 0)
+    [ -n "$last" ] || last=0
+    if [ $((now - last)) -gt 300 ]; then
+      date +%s > "$CACHE_DIR/labels.retry" 2>/dev/null
+      need=1
+    fi
+  fi
+  if [ "$need" = 0 ] && [ -z "$(ls -A "$ICON_DIR" 2>/dev/null)" ]; then
+    last=$(cat "$CACHE_DIR/icons.retry" 2>/dev/null || echo 0)
+    [ -n "$last" ] || last=0
+    if [ $((now - last)) -gt 300 ]; then
+      date +%s > "$CACHE_DIR/icons.retry" 2>/dev/null
+      need=1
+    fi
+  fi
+  [ "$need" = 1 ] || return 0
+  : > "$CACHE_DIR/.refresh.running"
+  ( sh "$MODDIR/scripts/appinfo.sh" all >/dev/null 2>&1; rm -f "$CACHE_DIR/.refresh.running" ) &
+}
+
 cmd="$1"
 [ -n "$cmd" ] || err "缺少命令"
 shift 2>/dev/null
 
 case "$cmd" in
   list)
+    ensure_cache_async
     labels="$CACHE_DIR/labels.tsv"
     pkgfile="$CACHE_DIR/.pkglist.$$"
     pm_user_apps > "$pkgfile"
@@ -210,6 +238,9 @@ case "$cmd" in
     ;;
 
   icon)
+    if [ ! -f "$ICONS_STAMP" ] && [ -z "$(ls -A "$ICON_DIR" 2>/dev/null)" ]; then
+      ensure_cache_async
+    fi
     for p in "$@"; do
       is_valid_pkg "$p" || continue
       f="$ICON_DIR/$p.png"
@@ -220,9 +251,9 @@ case "$cmd" in
     ;;
 
   refresh)
-    if [ -f "$MODDIR/bin/appinfo.dex" ]; then
-      sh "$MODDIR/scripts/appinfo.sh" labels >/dev/null 2>&1
-      sh "$MODDIR/scripts/appinfo.sh" icons >/dev/null 2>&1
+    if [ -f "$MODDIR/bin/appinfo.dex" ] && [ ! -f "$CACHE_DIR/.refresh.running" ]; then
+      : > "$CACHE_DIR/.refresh.running"
+      ( sh "$MODDIR/scripts/appinfo.sh" all >/dev/null 2>&1; rm -f "$CACHE_DIR/.refresh.running" ) &
     fi
     echo OK
     ;;

@@ -1,7 +1,7 @@
 id=app_data_guard
 name=应用数据隔离
-version=v1.2.2
-versionCode=122
+version=v1.2.3
+versionCode=123
 author=小枫
 description=触发应用在前台或后台运行时，持续清理其他应用，完全退出后还原；全局模式无需进入应用，持续清理指定名单。支持多触发应用、应用图标与玻璃质感 WebUI。KernelSU / FinaSU / APatch。
 updateJson=https://raw.githubusercontent.com/fengxi1521/app_data_guard/main/update.json

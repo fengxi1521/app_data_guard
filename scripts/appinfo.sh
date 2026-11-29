@@ -40,48 +40,69 @@ if [ "$MODE" != "labels" ]; then
   fi
 fi
 
-run_dumper() {
-  local bin="$1"
+icon_count() {
+  local n
+  n=$(ls -1 "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
+  [ -n "$n" ] || n=0
+  echo "$n"
+}
+
+before=0
+[ "$MODE" = "icons" ] && before=$(icon_count)
+LAST_RC=1
+LAST_GOT=0
+
+run_variant() {
+  local name="$1"; shift
+  : > "$OUT"
+  printf '%s try %s\n' "$(date '+%m-%d %H:%M:%S')" "$name" >> "$ERR"
   if command -v timeout >/dev/null 2>&1; then
-    CLASSPATH="$DEX" timeout 120 "$bin" -Djava.class.path="$DEX" /system/bin AppInfoDumper "$MODE" "$ICON_DIR" \
-      > "$OUT" 2>> "$ERR"
+    CLASSPATH="$DEX" timeout 120 "$@" >> "$OUT" 2>> "$ERR"
   else
-    CLASSPATH="$DEX" "$bin" -Djava.class.path="$DEX" /system/bin AppInfoDumper "$MODE" "$ICON_DIR" \
-      > "$OUT" 2>> "$ERR"
+    CLASSPATH="$DEX" "$@" >> "$OUT" 2>> "$ERR"
   fi
+  local rc=$? got
+  if [ "$MODE" = "icons" ]; then
+    got=$(( $(icon_count) - before ))
+  else
+    got=$(wc -l < "$OUT" 2>/dev/null | tr -d ' ')
+    [ -n "$got" ] || got=0
+  fi
+  printf '%s %s rc=%s got=%s\n' "$(date '+%m-%d %H:%M:%S')" "$name" "$rc" "$got" >> "$ERR"
+  LAST_RC=$rc
+  LAST_GOT=$got
+  [ "$got" -gt 0 ]
 }
 
 : > "$OUT"
-printf '%s start mode=%s\n' "$(date '+%m-%d %H:%M:%S')" "$MODE" >> "$ERR"
+printf '%s start mode=%s sdk=%s\n' "$(date '+%m-%d %H:%M:%S')" "$MODE" "$(getprop ro.build.version.sdk)" >> "$ERR"
 
-run_dumper /system/bin/app_process
-rc=$?
-
-got=0
+ok=0
+if run_variant app_process-D /system/bin/app_process -Djava.class.path="$DEX" /system/bin AppInfoDumper "$MODE" "$ICON_DIR"; then
+  ok=1
+fi
+if [ "$ok" = 0 ] && command -v dalvikvm >/dev/null 2>&1; then
+  if run_variant dalvikvm dalvikvm -cp "$DEX" AppInfoDumper "$MODE" "$ICON_DIR"; then
+    ok=1
+  fi
+fi
+if [ "$ok" = 0 ] && [ -x /system/bin/app_process ]; then
+  if run_variant app_process-nice /system/bin/app_process /system/bin --nice-name=adg_info AppInfoDumper "$MODE" "$ICON_DIR"; then
+    ok=1
+  fi
+fi
+if [ "$ok" = 0 ] && [ -x /system/bin/app_process ]; then
+  if run_variant app_process-noimage /system/bin/app_process -Xnoimage-dex2oat -Djava.class.path="$DEX" /system/bin AppInfoDumper "$MODE" "$ICON_DIR"; then
+    ok=1
+  fi
+fi
+rc=$LAST_RC
+got=$LAST_GOT
 if [ "$MODE" = "icons" ]; then
-  got=$(ls -1 "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
+  got=$(icon_count)
 else
   got=$(wc -l < "$OUT" 2>/dev/null | tr -d ' ')
-fi
-
-# app_process 不可用或没有任何输出时，尝试 dalvikvm
-if [ "$rc" != "0" ] || [ "$got" = "0" ]; then
-  if command -v dalvikvm >/dev/null 2>&1; then
-    printf '%s fallback dalvikvm\n' "$(date '+%m-%d %H:%M:%S')" >> "$ERR"
-    if command -v timeout >/dev/null 2>&1; then
-      CLASSPATH="$DEX" timeout 120 dalvikvm -cp "$DEX" AppInfoDumper "$MODE" "$ICON_DIR" \
-        >> "$OUT" 2>> "$ERR"
-    else
-      CLASSPATH="$DEX" dalvikvm -cp "$DEX" AppInfoDumper "$MODE" "$ICON_DIR" \
-        >> "$OUT" 2>> "$ERR"
-    fi
-    rc=$?
-    if [ "$MODE" = "icons" ]; then
-      got=$(ls -1 "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
-    else
-      got=$(wc -l < "$OUT" 2>/dev/null | tr -d ' ')
-    fi
-  fi
+  [ -n "$got" ] || got=0
 fi
 
 printf '%s done mode=%s rc=%s got=%s\n' "$(date '+%m-%d %H:%M:%S')" "$MODE" "$rc" "$got" >> "$ERR"
