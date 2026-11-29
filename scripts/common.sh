@@ -64,6 +64,7 @@ sync_web_icons() {
     [ -n "$b" ] || b=0
     [ "$b" = "$a" ] && continue
     mkdir -p "$d" 2>/dev/null || continue
+    chmod 755 "$w/cache" "$d" 2>/dev/null
     rm -f "$d"/*.png 2>/dev/null
     cp -f "$ICON_DIR"/*.png "$d/" 2>/dev/null
     chmod 644 "$d"/*.png 2>/dev/null

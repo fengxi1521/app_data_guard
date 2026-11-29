@@ -38,7 +38,7 @@ has("'panel-'", js);
 
 for (const s of ['setmode', 'setenabled', 'setscope', 'settarget', 'settargets',
   'setrestore', 'setinterval', 'restoreall', 'getPackagesInfo', 'data-icon', 'iconCache',
-  'applyStaticIcons', 'cache/icons/', 'applyFilters', 'data-cat']) {
+  'applyStaticIcons', 'ensureIcons', 'localStorage', 'applyFilters', 'data-cat']) {
   has(s, js);
 }
 

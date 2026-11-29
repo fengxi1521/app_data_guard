@@ -23,9 +23,10 @@
 
   var busy = {};
   var iconCache = {};
-  var iconFallbackTried = {};
-  var iconFallbackQueue = [];
-  var iconFallbackTimer = null;
+  var ICON_STORE = 'adg_icons_v1';
+  var bulkStamp = '';
+  var bulkRunning = false;
+  var bulkTries = 0;
 
   var iconsReady = false;
   var iconStamp = '0';
@@ -285,11 +286,7 @@
       String(a.pkg).toLowerCase().indexOf(q) >= 0;
   }
 
-  function iconUrl(pkg) {
-    return 'cache/icons/' + pkg + '.png?v=' + (iconStamp || '0');
-  }
-
-  function bindIcon(img, pkg) {
+  function bindIcon(img) {
     if (img.getAttribute('data-bound') === '1') return;
     img.setAttribute('data-bound', '1');
     img.onload = function () {
@@ -297,8 +294,6 @@
     };
     img.onerror = function () {
       if (img.parentNode) img.parentNode.classList.remove('has-icon');
-      if (iconCache[pkg]) delete iconCache[pkg];
-      queueIconFallback(pkg);
     };
   }
 
@@ -308,40 +303,9 @@
     var imgs = $$('img[data-icon]');
     for (var i = 0; i < imgs.length; i++) {
       if (imgs[i].getAttribute('data-pkg') !== pkg) continue;
-      bindIcon(imgs[i], pkg);
+      bindIcon(imgs[i]);
       if (imgs[i].getAttribute('src') !== url) imgs[i].src = url;
     }
-  }
-
-  // 静态图标地址加载失败时，少量批量回退到 base64（不随滚动触发）
-  function queueIconFallback(pkg) {
-    if (iconCache[pkg] || iconFallbackTried[pkg]) return;
-    iconFallbackTried[pkg] = 1;
-    if (iconFallbackQueue.indexOf(pkg) < 0) iconFallbackQueue.push(pkg);
-    if (!iconFallbackTimer) iconFallbackTimer = setTimeout(flushIconFallback, 350);
-  }
-
-  function flushIconFallback() {
-    iconFallbackTimer = null;
-    var batch = iconFallbackQueue.splice(0, 10);
-    if (!batch.length) return;
-
-    api('icon ' + batch.join(' '), 30000).then(function (out) {
-      var got = {};
-      String(out || '').split('\n').forEach(function (line) {
-        var i = line.indexOf('\t');
-        if (i <= 0) return;
-        var pkg = line.slice(0, i);
-        var b64 = line.slice(i + 1).replace(/\s+/g, '');
-        if (!b64) return;
-        iconCache[pkg] = 'data:image/png;base64,' + b64;
-        got[pkg] = 1;
-        applyIcon(pkg);
-      });
-      batch.forEach(function (p) { if (!got[p]) delete iconFallbackTried[p]; });
-    }).catch(function () {}).then(function () {
-      if (iconFallbackQueue.length) iconFallbackTimer = setTimeout(flushIconFallback, 350);
-    });
   }
 
   function applyStaticIcons(force) {
@@ -350,13 +314,83 @@
       var img = imgs[i];
       var pkg = img.getAttribute('data-pkg');
       if (!pkg) continue;
-      var url = iconCache[pkg] || (iconsReady ? iconUrl(pkg) : '');
+      var url = iconCache[pkg];
       if (!url) continue;
       if (!force && img.getAttribute('src')) continue;
       if (img.getAttribute('src') === url) continue;
-      bindIcon(img, pkg);
+      bindIcon(img);
       img.src = url;
     }
+  }
+
+  function readIconStore(stamp) {
+    if (!stamp || stamp === '0') return;
+    try {
+      var raw = localStorage.getItem(ICON_STORE);
+      if (!raw) return;
+      var obj = JSON.parse(raw);
+      if (!obj || obj.stamp !== stamp || !obj.icons) return;
+      Object.keys(obj.icons).forEach(function (pkg) {
+        if (obj.icons[pkg]) iconCache[pkg] = obj.icons[pkg];
+      });
+      bulkStamp = stamp;
+    } catch (e) {}
+  }
+
+  function saveIconStore() {
+    try {
+      var icons = {};
+      var n = 0;
+      apps.forEach(function (a) {
+        if (iconCache[a.pkg]) {
+          icons[a.pkg] = iconCache[a.pkg];
+          n++;
+        }
+      });
+      if (!n) return;
+      localStorage.setItem(ICON_STORE, JSON.stringify({ stamp: iconStamp, icons: icons }));
+    } catch (e) {}
+  }
+
+  // 图标统一批量读取一次并缓存到 localStorage：WebUI 静态文件路径在不同管理器下并不可靠
+  function ensureIcons() {
+    if (!iconsReady || !apps.length || bulkRunning) return;
+    if (bulkStamp === iconStamp || bulkTries >= 3) return;
+    var pending = apps.filter(function (a) { return !iconCache[a.pkg]; });
+    if (!pending.length) {
+      bulkStamp = iconStamp;
+      return;
+    }
+
+    bulkRunning = true;
+    var queue = pending.map(function (a) { return a.pkg; });
+    var total = queue.length;
+    var got = 0;
+
+    (function next() {
+      var batch = queue.splice(0, 15);
+      if (!batch.length) {
+        bulkRunning = false;
+        if (got >= Math.ceil(total * 0.8)) bulkStamp = iconStamp;
+        else bulkTries++;
+        if (bulkStamp === iconStamp) saveIconStore();
+        return;
+      }
+      api('icon ' + batch.join(' '), 30000).then(function (out) {
+        String(out || '').split('\n').forEach(function (line) {
+          var i = line.indexOf('\t');
+          if (i <= 0) return;
+          var pkg = line.slice(0, i);
+          var b64 = line.slice(i + 1).replace(/\s+/g, '');
+          if (!b64) return;
+          iconCache[pkg] = 'data:image/png;base64,' + b64;
+          got++;
+          applyIcon(pkg);
+        });
+      }).catch(function () {}).then(function () {
+        setTimeout(next, 20);
+      });
+    })();
   }
 
   function rowHtml(a, kind) {
@@ -477,9 +511,9 @@
     $('hero-app-pkg').textContent = a.pkg;
     var img = $('hero-img');
     img.setAttribute('data-pkg', a.pkg);
-    var url = iconCache[a.pkg] || (iconsReady ? iconUrl(a.pkg) : '');
+    var url = iconCache[a.pkg];
     if (!url) return;
-    bindIcon(img, a.pkg);
+    bindIcon(img);
     if (img.getAttribute('src') !== url) img.src = url;
   }
 
@@ -507,7 +541,13 @@
     iconStamp = newStamp;
     iconsReady = newReady;
     labelsStamp = st.labels_stamp || labelsStamp;
+    if (stampChanged) {
+      bulkStamp = '';
+      bulkTries = 0;
+      readIconStore(iconStamp);
+    }
     if (stampChanged || newReady) applyStaticIcons(stampChanged);
+    if (newReady) ensureIcons();
 
     setText('restore-desc', restoreMode === 'manual'
       ? '会话结束后保留备份，需手动点「立即还原」'
@@ -601,6 +641,7 @@
       st = parseStatus(r[1]);
       excludes = outLines(r[2]);
       lastExcludeKey = null;
+      readIconStore(st.icon_stamp || '0');
       renderAll();
       enrichLabels();
     });
@@ -611,12 +652,8 @@
   }
 
   function resetIconFailures() {
-    iconFallbackTried = {};
-    iconFallbackQueue = [];
-    if (iconFallbackTimer) {
-      clearTimeout(iconFallbackTimer);
-      iconFallbackTimer = null;
-    }
+    bulkStamp = '';
+    bulkTries = 0;
   }
 
   function switchTab(t) {
