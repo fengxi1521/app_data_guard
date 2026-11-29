@@ -10,8 +10,19 @@
 
   function $(id) { return document.getElementById(id); }
 
+  var cbCounter = 0;
+
   function bridge() {
-    return window.ksu || window.apatch || window.mgr || null;
+    return window.ksu || window.finasu || window.apatch || window.mgr || window.kernelsu || null;
+  }
+
+  function bridgeName() {
+    if (window.ksu) return 'ksu';
+    if (window.finasu) return 'finasu';
+    if (window.apatch) return 'apatch';
+    if (window.mgr) return 'mgr';
+    if (window.kernelsu) return 'kernelsu';
+    return 'none';
   }
 
   function outText(r) {
@@ -21,17 +32,75 @@
     return String(r);
   }
 
+  // KernelSU / FinaSU / APatch 的原生 exec 是回调式：
+  // exec(command, optionsJson, callbackName)，回调参数为 (errno, stdout, stderr)
   function sh(cmd) {
     var b = bridge();
     if (!b || typeof b.exec !== 'function') {
-      return Promise.reject(new Error('请在 KernelSU / APatch 的模块页面中打开本界面'));
+      return Promise.reject(new Error('请在 KernelSU / APatch / FinaSU 的模块页面中打开本界面'));
     }
-    return Promise.resolve()
-      .then(function () { return b.exec(cmd, { cwd: '/' }); })
-      .then(outText)
-      .catch(function () {
-        return Promise.resolve(b.exec(cmd)).then(outText);
-      });
+    return new Promise(function (resolve, reject) {
+      var name = '__adg_exec_' + Date.now() + '_' + (cbCounter++);
+      var finished = false;
+      var timer = setTimeout(function () {
+        if (!finished) {
+          finished = true;
+          try { delete window[name]; } catch (e) {}
+          reject(new Error('命令执行超时：' + cmd));
+        }
+      }, 20000);
+
+      function done(r) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try { delete window[name]; } catch (e) {}
+        resolve(outText(r));
+      }
+
+      function fail(e) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try { delete window[name]; } catch (e2) {}
+        reject(e);
+      }
+
+      window[name] = function (errno, stdout, stderr) {
+        if (errno === 0 || errno === undefined || errno === null) {
+          done(stdout);
+        } else if (stdout) {
+          done(stdout);
+        } else {
+          fail(new Error('命令失败 (errno=' + errno + ')' + (stderr ? '：' + stderr : '')));
+        }
+      };
+
+      var ret;
+      try {
+        ret = b.exec(cmd, JSON.stringify({ cwd: '/' }), name);
+      } catch (err) {
+        // 兼容 Promise 风格的管理器实现
+        try {
+          var p = b.exec(cmd, { cwd: '/' });
+          if (p && typeof p.then === 'function') {
+            p.then(done, fail);
+          } else {
+            done(p);
+          }
+        } catch (err2) {
+          fail(err2);
+        }
+        return;
+      }
+
+      if (ret && typeof ret.then === 'function') {
+        ret.then(done, fail);
+      } else if (ret !== undefined && ret !== null) {
+        done(ret);
+      }
+      // 返回 undefined 时等待原生回调
+    });
   }
 
   function api(args) {
@@ -205,16 +274,17 @@
 
   function showDiag() {
     var out = $('diag-out');
-    out.textContent = '正在收集诊断信息…';
+    var head = 'bridge=' + bridgeName() + '\npage=' + location.href + '\n';
+    out.textContent = head + '正在收集诊断信息…';
     $('diag').className = 'modal';
     if (!BASE) {
-      out.textContent = '未找到模块脚本目录。\n请确认模块已刷入，并重启手机后重试。';
+      out.textContent = head + '未找到模块脚本目录。\n请确认模块已刷入，并重启手机后重试。';
       return;
     }
     api('diag').then(function (t) {
-      out.textContent = t || '(无输出)';
+      out.textContent = head + (t || '(无输出)');
     }).catch(function (e) {
-      out.textContent = '诊断命令执行失败：' + (e && e.message ? e.message : e);
+      out.textContent = head + '诊断命令执行失败：' + (e && e.message ? e.message : e);
     });
   }
 
