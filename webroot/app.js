@@ -898,9 +898,10 @@
   }
 
   function bulkTargets(which) {
-    toast(which === 'all' ? '正在加入全部应用…' : '正在清空名单…');
+    var all = which !== 'none';
+    toast(all ? '正在加入当前列表的应用…' : '正在清空名单…');
     api('settargets ' + which, 300000).then(function () {
-      toast(which === 'all' ? '已加入全部用户应用' : '名单已清空');
+      toast(all ? (which === 'all' ? '已加入全部应用' : '已加入全部用户应用') : '名单已清空');
       return loadAll();
     }).catch(function (e) {
       toast(e && e.message ? e.message : '操作失败');
@@ -1005,7 +1006,7 @@
     });
     $('global-toggle').addEventListener('click', toggleGlobal);
     $('btn-switch-trigger').addEventListener('click', function () { setMode('trigger'); });
-    $('btn-select-all').addEventListener('click', function () { bulkTargets('all'); });
+    $('btn-select-all').addEventListener('click', function () { bulkTargets(showSys ? 'all' : 'alluser'); });
     $('btn-select-none').addEventListener('click', function () { bulkTargets('none'); });
     $('btn-restore').addEventListener('click', restoreAll);
     $('pending-restore').addEventListener('click', restoreAll);

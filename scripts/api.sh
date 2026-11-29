@@ -187,11 +187,14 @@ case "$cmd" in
       all)
         pm_all_apps > "$TARGETS_FILE.tmp" 2>/dev/null
         ;;
+      alluser)
+        pm_user_apps > "$TARGETS_FILE.tmp" 2>/dev/null
+        ;;
       none)
         : > "$TARGETS_FILE.tmp"
         ;;
       *)
-        err "参数应为 all 或 none"
+        err "参数应为 all、alluser 或 none"
         ;;
     esac
     sort -u "$TARGETS_FILE.tmp" | awk 'NF' > "$TARGETS_FILE"
