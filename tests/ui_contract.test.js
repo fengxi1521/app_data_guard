@@ -27,6 +27,9 @@ const ids = [
   'btn-select-all', 'btn-select-none', 'btn-restore', 'btn-diag',
   'btn-refresh', 'modal-global', 'btn-global-cancel', 'btn-global-ok',
   'diag', 'diag-out', 'btn-diag-close', 'toast',
+  'sys-toggle-trigger', 'sys-toggle-scope', 'btn-custom-paths', 'path-count',
+  'modal-paths', 'path-close', 'path-mode-seg', 'path-input', 'path-add',
+  'path-warn', 'path-list',
   'panel-status', 'panel-trigger', 'panel-scope'
 ];
 

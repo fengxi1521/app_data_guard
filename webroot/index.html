@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css?v=153">
+<link rel="stylesheet" href="style.css?v=154">
 </head>
 <body>
 <div class="app">
@@ -78,7 +78,7 @@
         <div class="pending-left">
           <span class="pending-badge">!</span>
           <div class="pending-text">
-            <b><span id="pending-count">0</span> 个应用待恢复</b>
+            <b><span id="pending-count">0</span> 项待恢复</b>
             <p>手动恢复模式下数据保留在备份区，点右侧恢复</p>
           </div>
         </div>
@@ -132,7 +132,10 @@
     <section class="tab-panel" id="panel-trigger">
       <div class="section-head">
         <h2>触发应用</h2>
-        <span class="count" id="trigger-count">已选 0 个</span>
+        <div class="head-tools">
+          <button class="sys-toggle on" id="sys-toggle-trigger" aria-pressed="true">系统应用</button>
+          <span class="count" id="trigger-count">已选 0 个</span>
+        </div>
       </div>
       <p class="section-desc">这些应用在前台或后台运行时持续清理；完全退出后按恢复方式处理。</p>
       <div class="banner hidden" id="trigger-global-banner">
@@ -161,7 +164,10 @@
     <section class="tab-panel" id="panel-scope">
       <div class="section-head">
         <h2>清理范围</h2>
-        <span class="count" id="scope-count"></span>
+        <div class="head-tools">
+          <button class="sys-toggle on" id="sys-toggle-scope" aria-pressed="true">系统应用</button>
+          <span class="count" id="scope-count"></span>
+        </div>
       </div>
 
       <div class="tip hidden" id="scope-global-hint">
@@ -172,6 +178,7 @@
         <div class="row-actions">
           <span class="mini-hint" id="list-hint">勾选要清理的应用</span>
           <span class="spacer"></span>
+          <button class="mini-btn" id="btn-custom-paths">自定义路径<span id="path-count"></span></button>
           <button class="mini-btn" id="btn-select-all">全选</button>
           <button class="mini-btn" id="btn-select-none">清空</button>
         </div>
@@ -226,6 +233,24 @@
   </div>
 </div>
 
+<!-- 自定义路径 -->
+<div id="modal-paths" class="modal hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h3>自定义路径</h3><button class="link-btn" id="path-close">关闭</button></div>
+    <p>触发应用运行或全局模式开启时执行；备份模式会在结束后还原，永久删除不会恢复。</p>
+    <div class="segmented small" id="path-mode-seg">
+      <button data-pmode="backup" class="active">备份</button>
+      <button data-pmode="delete">永久删除</button>
+    </div>
+    <div class="path-add">
+      <input id="path-input" type="text" placeholder="/sdcard/Download/example" autocomplete="off" spellcheck="false">
+      <button class="mini-btn" id="path-add">添加</button>
+    </div>
+    <p class="muted" id="path-warn">只支持绝对路径；不要填 /、/data/adb、/system 等关键目录。</p>
+    <div class="path-list" id="path-list"></div>
+  </div>
+</div>
+
 <!-- 诊断 -->
 <div id="diag" class="modal hidden">
   <div class="sheet modal-wide">
@@ -234,6 +259,6 @@
   </div>
 </div>
 
-<script src="app.js?v=153"></script>
+<script src="app.js?v=154"></script>
 </body>
 </html>

@@ -81,6 +81,7 @@ while true; do
         fi
         if global_active; then
           scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+          custom_apply
         fi
       fi
       if [ "$iv" = "0" ]; then sleep "$POLL_GLOBAL_OFF"; else sleep "$iv"; fi
@@ -136,6 +137,7 @@ while true; do
     if [ "$iv" != "0" ]; then
       retry_failed "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP"
       scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trig"
+      custom_apply
     fi
     if [ "$iv" = "0" ]; then sleep "$POLL_SESSION"; else sleep "$iv"; fi
   fi

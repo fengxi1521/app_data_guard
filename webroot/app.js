@@ -18,6 +18,10 @@
   var pendingCount = 0;
   var tab = 'status';
   var cats = { trigger: 'all', target: 'all' };
+  var customPaths = [];
+  var pathMode = 'backup';
+  var showSys = true;
+  try { showSys = localStorage.getItem('adg_show_sys') !== '0'; } catch (e) {}
 
   var busy = {};
   var iconCache = {};
@@ -53,6 +57,10 @@
   function initial(name) {
     var s = String(name || '?').trim();
     return s ? s.charAt(0).toUpperCase() : '?';
+  }
+
+  function sq(s) {
+    return "'" + String(s == null ? '' : s).replace(/'/g, "'\\''") + "'";
   }
 
   function findApp(pkg) { return appMap[pkg] || null; }
@@ -436,6 +444,7 @@
       else if (cat === 'mgr') show = !!a.mgr;
       else if (cat === 'sys') show = !!a.sys;
       else if (cat === 'sel') show = kind === 'trigger' ? a.trigger : a.target;
+      if (show && !showSys && a.sys) show = false;
       if (show && q) show = matches(a, q);
       rows[i].classList.toggle('hide', !show);
       if (show) visible++;
@@ -445,6 +454,112 @@
       empty.hidden = visible > 0;
       empty.textContent = visible > 0 ? '' : (apps.length ? '没有匹配的应用' : '未读取到应用');
     }
+  }
+
+  function applySysToggle() {
+    ['sys-toggle-trigger', 'sys-toggle-scope'].forEach(function (id) {
+      var b = $(id);
+      if (!b) return;
+      b.classList.toggle('on', showSys);
+      b.setAttribute('aria-pressed', showSys ? 'true' : 'false');
+    });
+    if (!showSys) {
+      ['trigger', 'target'].forEach(function (kind) {
+        if (cats[kind] !== 'sys') return;
+        cats[kind] = 'all';
+        var catsEl = $(kind === 'trigger' ? 'cats-trigger' : 'cats-target');
+        if (catsEl) {
+          $$('#' + catsEl.id + ' button').forEach(function (b) {
+            b.classList.toggle('active', b.getAttribute('data-cat') === 'all');
+          });
+        }
+      });
+    }
+    applyFilters('trigger');
+    applyFilters('target');
+  }
+
+  function toggleSys() {
+    showSys = !showSys;
+    try { localStorage.setItem('adg_show_sys', showSys ? '1' : '0'); } catch (e) {}
+    applySysToggle();
+  }
+
+  function parsePaths(out) {
+    var list = [];
+    String(out || '').split('\n').forEach(function (line) {
+      if (!line) return;
+      var i = line.indexOf('\t');
+      if (i <= 0) return;
+      list.push({ mode: line.slice(0, i), path: line.slice(i + 1) });
+    });
+    return list;
+  }
+
+  function renderPaths() {
+    var el = $('path-list');
+    var count = $('path-count');
+    if (count) count.textContent = customPaths.length ? ' ' + customPaths.length : '';
+    if (!el) return;
+    if (!customPaths.length) {
+      el.innerHTML = '<div class="empty">还没有自定义路径</div>';
+      return;
+    }
+    el.innerHTML = customPaths.map(function (x) {
+      var del = x.mode === 'delete';
+      return '<div class="path-row" data-path="' + esc(x.path) + '">' +
+        '<span class="path-text" title="' + esc(x.path) + '">' + esc(x.path) + '</span>' +
+        '<button class="path-mode' + (del ? ' delete' : '') + '" data-path="' + esc(x.path) + '" data-mode="' + (del ? 'delete' : 'backup') + '">' + (del ? '永久删除' : '备份') + '</button>' +
+        '<button class="path-del" data-path="' + esc(x.path) + '" aria-label="移除">×</button>' +
+        '</div>';
+    }).join('');
+  }
+
+  function loadPaths() {
+    return api('pathlist').then(function (out) {
+      customPaths = parsePaths(out);
+      renderPaths();
+    });
+  }
+
+  function addPath() {
+    var input = $('path-input');
+    var p = (input.value || '').trim();
+    if (!p) return;
+    if (p.charAt(0) !== '/') { toast('请输入绝对路径'); return; }
+    if (p.indexOf('..') >= 0) { toast('路径不能包含 ..'); return; }
+    if (pathMode === 'delete' && !confirm('永久删除 ' + p + '？\n将同时丢弃已有备份，无法恢复。')) return;
+    api('pathadd ' + pathMode + ' ' + sq(p), 60000).then(function () {
+      input.value = '';
+      toast(pathMode === 'delete' ? '已添加永久删除路径' : '已添加备份路径');
+      return loadPaths();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '添加失败');
+    });
+  }
+
+  function setPathMode(p, mode) {
+    if (mode === 'delete' && !confirm('改为永久删除 ' + p + '？\n将同时丢弃已有备份，无法恢复。')) return;
+    api('pathmode ' + mode + ' ' + sq(p), 60000).then(function () {
+      return loadPaths();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '修改失败');
+    });
+  }
+
+  function delPath(p) {
+    api('pathdel ' + sq(p), 30000).then(function () {
+      return loadPaths();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '移除失败');
+    });
+  }
+
+  function openPaths() {
+    $('modal-paths').classList.remove('hidden');
+    loadPaths().catch(function (e) {
+      toast(e && e.message ? e.message : '读取失败');
+    });
   }
 
   function updateCounts() {
@@ -606,14 +721,18 @@
     if (!BASE) return Promise.reject(new Error('模块脚本尚未生效'));
     return Promise.all([
       api('list'),
-      api('status')
+      api('status'),
+      api('pathlist')
     ]).then(function (r) {
       apps = parseList(r[0]);
       appMap = {};
       apps.forEach(function (a) { appMap[a.pkg] = a; });
       st = parseStatus(r[1]);
+      customPaths = parsePaths(r[2]);
       readIconStore(st.icon_stamp || '0');
       renderAll();
+      renderPaths();
+      applySysToggle();
       enrichLabels();
     });
   }
@@ -902,6 +1021,39 @@
     $('btn-global-ok').addEventListener('click', confirmGlobal);
     $('btn-refresh').addEventListener('click', function () { doRefresh(true); });
 
+    ['sys-toggle-trigger', 'sys-toggle-scope'].forEach(function (id) {
+      var b = $(id);
+      if (b) b.addEventListener('click', toggleSys);
+    });
+
+    $('btn-custom-paths').addEventListener('click', openPaths);
+    $('path-close').addEventListener('click', function () { $('modal-paths').classList.add('hidden'); });
+    $('path-add').addEventListener('click', addPath);
+    $('path-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') addPath();
+    });
+    $$('#path-mode-seg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        pathMode = b.getAttribute('data-pmode');
+        $$('#path-mode-seg button').forEach(function (x) {
+          x.classList.toggle('active', x === b);
+        });
+        $('path-warn').textContent = pathMode === 'delete'
+          ? '永久删除模式：不在备份区保留副本，删除后无法恢复。'
+          : '只支持绝对路径；不要填 /、/data/adb、/system 等关键目录。';
+      });
+    });
+    $('path-list').addEventListener('click', function (e) {
+      var modeBtn = e.target.closest ? e.target.closest('.path-mode') : null;
+      if (modeBtn) {
+        var cur = modeBtn.getAttribute('data-mode');
+        setPathMode(modeBtn.getAttribute('data-path'), cur === 'backup' ? 'delete' : 'backup');
+        return;
+      }
+      var delBtn = e.target.closest ? e.target.closest('.path-del') : null;
+      if (delBtn) delPath(delBtn.getAttribute('data-path'));
+    });
+
     ['trigger', 'target'].forEach(function (kind) {
       var catsEl = $(kind === 'trigger' ? 'cats-trigger' : 'cats-target');
       if (catsEl) {
@@ -913,6 +1065,11 @@
           $$('#' + catsEl.id + ' button').forEach(function (b) {
             b.classList.toggle('active', b.getAttribute('data-cat') === cats[kind]);
           });
+          if (cats[kind] === 'sys' && !showSys) {
+            showSys = true;
+            try { localStorage.setItem('adg_show_sys', '1'); } catch (e) {}
+            applySysToggle();
+          }
           applyFilters(kind);
         });
       }
@@ -946,6 +1103,9 @@
       if (e.target === this) hideGlobalModal();
     });
     $('diag').addEventListener('click', function (e) {
+      if (e.target === this) this.classList.add('hidden');
+    });
+    $('modal-paths').addEventListener('click', function (e) {
       if (e.target === this) this.classList.add('hidden');
     });
 

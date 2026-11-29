@@ -142,6 +142,8 @@ case "$cmd" in
     printf 'icon_stamp=%s\n' "$(cat "$ICONS_STAMP" 2>/dev/null || echo 0)"
     printf 'icons_ready=%s\n' "$( [ -n "$(ls -A "$ICON_DIR" 2>/dev/null)" ] && echo 1 || echo 0 )"
     printf 'labels_ready=%s\n' "$( [ -s "$CACHE_DIR/labels.tsv" ] && echo 1 || echo 0 )"
+    printf 'custom_paths=%s\n' "$(count_lines "$CUSTOM_FILE")"
+    printf 'custom_backup=%s\n' "$(custom_pending_count)"
     printf 'labels_stamp=%s\n' "$(cat "$CACHE_DIR/labels.stamp" 2>/dev/null || echo 0)"
     ;;
 
@@ -267,6 +269,39 @@ case "$cmd" in
     if global_active; then global_end; fi
     if session_active; then session_end; fi
     recover_all force
+    echo OK
+    ;;
+
+  pathlist)
+    ensure_config
+    cat "$CUSTOM_FILE" 2>/dev/null
+    ;;
+
+  pathadd|pathmode)
+    mode="$1"; p="$2"
+    case "$mode" in backup|delete) ;; *) err "模式应为 backup 或 delete" ;; esac
+    is_safe_custom_path "$p" || err "路径不安全或不是绝对路径"
+    ensure_config
+    awk -F'\t' -v p="$p" '$2 != p' "$CUSTOM_FILE" > "$CUSTOM_FILE.tmp" 2>/dev/null
+    printf '%s\t%s\n' "$mode" "$p" >> "$CUSTOM_FILE.tmp"
+    mv -f "$CUSTOM_FILE.tmp" "$CUSTOM_FILE" 2>/dev/null
+    if [ "$mode" = "delete" ]; then
+      slot="$CUSTOM_BACKUP_DIR/$(custom_slot "$p")"
+      [ -n "$(custom_slot "$p")" ] && rm -rf "$slot" 2>/dev/null
+    fi
+    if session_active || global_active; then
+      lock_acquire
+      custom_apply
+      lock_release
+    fi
+    echo OK
+    ;;
+
+  pathdel)
+    p="$1"
+    ensure_config
+    awk -F'\t' -v p="$p" '$2 != p' "$CUSTOM_FILE" > "$CUSTOM_FILE.tmp" 2>/dev/null
+    mv -f "$CUSTOM_FILE.tmp" "$CUSTOM_FILE" 2>/dev/null
     echo OK
     ;;
 

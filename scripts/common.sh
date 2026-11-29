@@ -20,7 +20,11 @@ ENABLED_FILE="$CONFIG_DIR/enabled"
 RESTORE_FILE="$CONFIG_DIR/restore"
 INTERVAL_FILE="$CONFIG_DIR/interval"
 TARGETS_FILE="$CONFIG_DIR/targets"
+CUSTOM_FILE="$CONFIG_DIR/custom_paths"
 CFG_VERSION_FILE="$CONFIG_DIR/version"
+
+# 自定义路径备份区（独立目录，避免被按包名还原的逻辑误处理）
+CUSTOM_BACKUP_DIR="$DATA_DIR/custom_backup"
 
 SESSION_DIR="$STATE_DIR/session"
 SESSION_TRIGGER_FILE="$SESSION_DIR/trigger"
@@ -106,6 +110,7 @@ ensure_config() {
   [ -f "$ENABLED_FILE" ] || printf '0\n' > "$ENABLED_FILE"
   [ -f "$RESTORE_FILE" ] || printf 'auto\n' > "$RESTORE_FILE"
   [ -f "$INTERVAL_FILE" ] || printf '3\n' > "$INTERVAL_FILE"
+  [ -f "$CUSTOM_FILE" ] || : > "$CUSTOM_FILE"
 
   case "$(cat "$MODE_FILE" 2>/dev/null)" in
     trigger|global) ;;
@@ -192,7 +197,9 @@ set_interval() {
 }
 
 # 待恢复列表
-pending_count() { count_lines "$PENDING_MOVED"; }
+pending_count() {
+  echo $(( $(count_lines "$PENDING_MOVED") + $(custom_pending_count) ))
+}
 
 pending_add_from() {
   local src="$1"
@@ -484,6 +491,105 @@ restore_pkg() {
   fi
 }
 
+# 自定义路径安全校验：只允许绝对路径，拒绝关键目录与路径穿越
+is_safe_custom_path() {
+  local p="$1"
+  case "$p" in
+    ''|/|*..*|*/) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$p" in
+    /data|/data/adb|/data/adb/*|/data/system|/data/system/*|/data/misc|/data/misc/*|\
+    /system|/system/*|/vendor|/vendor/*|/product|/product/*|/apex|/apex/*|\
+    /proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/storage|/storage/emulated|/storage/emulated/0|\
+    /sdcard|/mnt|/mnt/*|/boot|/metadata|/cache) return 1 ;;
+  esac
+  return 0
+}
+
+# 自定义路径的备份槽（同一路径始终对应同一个槽）
+custom_slot() {
+  local s
+  s=$(printf '%s' "$1" | md5sum 2>/dev/null | awk '{print $1}')
+  [ -n "$s" ] || s=$(printf '%s' "$1" | cksum 2>/dev/null | awk '{print $1"-"$2}')
+  printf '%s' "$s"
+}
+
+custom_pending_count() {
+  local d n=0
+  [ -d "$CUSTOM_BACKUP_DIR" ] || { echo 0; return; }
+  for d in "$CUSTOM_BACKUP_DIR"/*; do
+    [ -d "$d" ] || continue
+    if [ -e "$d/payload" ] || [ -L "$d/payload" ]; then n=$((n + 1)); fi
+  done
+  echo "$n"
+}
+
+# 按配置处理自定义路径：备份模式移入备份槽，永久删除模式直接删除
+custom_apply() {
+  ensure_config
+  [ -s "$CUSTOM_FILE" ] || return 0
+  mkdir -p "$CUSTOM_BACKUP_DIR" 2>/dev/null
+  local mode p slot hash
+  while IFS="$(printf '\t')" read -r mode p; do
+    [ -n "$p" ] || continue
+    is_safe_custom_path "$p" || continue
+    case "$mode" in
+      delete)
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        rm -rf "$p" 2>/dev/null
+        log_msg "自定义路径永久删除: $p"
+        ;;
+      backup)
+        hash=$(custom_slot "$p")
+        [ -n "$hash" ] || { log_msg "自定义路径槽生成失败: $p"; continue; }
+        slot="$CUSTOM_BACKUP_DIR/$hash"
+        if [ -e "$slot/payload" ] || [ -L "$slot/payload" ]; then
+          # 原始路径已备份，会话期间重建的内容直接丢弃
+          if [ -e "$p" ] || [ -L "$p" ]; then rm -rf "$p" 2>/dev/null; fi
+          continue
+        fi
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        mkdir -p "$slot" 2>/dev/null || continue
+        printf '%s' "$p" > "$slot/meta" 2>/dev/null
+        if mv "$p" "$slot/payload" 2>>"$LOG_FILE"; then
+          log_msg "自定义路径已备份: $p"
+        else
+          rm -rf "$slot" 2>/dev/null
+          log_msg "自定义路径备份失败: $p"
+        fi
+        ;;
+    esac
+  done < "$CUSTOM_FILE"
+}
+
+# 还原全部自定义路径备份；永久删除的路径不会出现在这里
+custom_restore_all() {
+  [ -d "$CUSTOM_BACKUP_DIR" ] || return 0
+  local slot p
+  for slot in "$CUSTOM_BACKUP_DIR"/*; do
+    [ -d "$slot" ] || continue
+    if [ ! -e "$slot/payload" ] && [ ! -L "$slot/payload" ]; then
+      rm -rf "$slot" 2>/dev/null
+      continue
+    fi
+    p=$(cat "$slot/meta" 2>/dev/null)
+    if [ -z "$p" ] || ! is_safe_custom_path "$p"; then
+      log_msg "自定义路径备份元数据无效: $slot"
+      continue
+    fi
+    rm -rf "$p" 2>/dev/null
+    mkdir -p "$(dirname "$p")" 2>/dev/null
+    if mv "$slot/payload" "$p" 2>>"$LOG_FILE"; then
+      rm -rf "$slot" 2>/dev/null
+      log_msg "自定义路径已还原: $p"
+    else
+      log_msg "自定义路径还原失败: $p"
+    fi
+  done
+}
+
 # 备份一个包：任一目录失败则整体回滚，绝不删除没有备份的数据
 backup_pkg() { # $1=包名 $2=moved 文件 $3=failed 文件
   local pkg="$1" moved="$2" failed="$3" kind has=0 ok=1
@@ -550,6 +656,7 @@ _session_restore() {
       [ -n "$pkg" ] && restore_pkg "$pkg"
     done < "$MOVED_FILE"
   fi
+  custom_restore_all
   rm -f "$SESSION_TRIGGER_FILE" "$SESSION_STARTED_FILE" "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
 }
 
@@ -563,6 +670,7 @@ _global_restore() {
       [ -n "$pkg" ] && restore_pkg "$pkg"
     done < "$GLOBAL_MOVED"
   fi
+  custom_restore_all
   rm -f "$GLOBAL_ACTIVE" "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null
 }
 
@@ -647,6 +755,7 @@ global_begin() {
   lock_release
 
   scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+  custom_apply
   log_msg "全局开始: targets=$total moved=$moved failed=$failed"
   return 0
 }
@@ -726,6 +835,7 @@ session_begin() {
   lock_release
 
   scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trigger"
+  custom_apply
   log_msg "触发会话开始: trigger=$trigger targets=$total moved=$moved failed=$failed"
   return 0
 }
@@ -815,7 +925,7 @@ recover_all() {
       restore_pkg "$pkg"
     done
     lock_release
-    log_msg "开机保留 $(pending_count) 个待恢复应用"
+    log_msg "开机保留 $(pending_count) 项待恢复"
     return 0
   fi
 
@@ -826,6 +936,7 @@ recover_all() {
     pkg=$(basename "$d")
     restore_pkg "$pkg"
   done
+  custom_restore_all
   rm -rf "$PENDING_DIR" 2>/dev/null
   rm -f "$STATE_DIR/active" "$STATE_DIR/pause" 2>/dev/null
   lock_release

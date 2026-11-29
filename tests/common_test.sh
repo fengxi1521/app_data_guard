@@ -279,6 +279,42 @@ mkmedia() {
   [ ! -f "$STATE_DIR/pause" ] && ok || bad "pause cleared by force restore"
 )
 
+# 17. 自定义路径备份与还原
+( init_env
+  ensure_config
+  mkdir -p "$ADG_SD_BASE/custom/dir"
+  printf 'hello\n' > "$ADG_SD_BASE/custom/dir/f.txt"
+  printf 'backup\t%s\n' "$ADG_SD_BASE/custom/dir" > "$CUSTOM_FILE"
+  custom_apply
+  [ ! -e "$ADG_SD_BASE/custom/dir" ] && ok || bad "custom backup moves path"
+  eq "$(custom_pending_count)" 1 "custom pending count"
+  custom_restore_all
+  eq "$(cat "$ADG_SD_BASE/custom/dir/f.txt" 2>/dev/null)" hello "custom restore content"
+  eq "$(custom_pending_count)" 0 "custom backup cleared"
+)
+
+# 18. 自定义路径永久删除不还原
+( init_env
+  ensure_config
+  mkdir -p "$ADG_SD_BASE/custom/gone"
+  printf 'x\n' > "$ADG_SD_BASE/custom/gone/f.txt"
+  printf 'delete\t%s\n' "$ADG_SD_BASE/custom/gone" > "$CUSTOM_FILE"
+  custom_apply
+  [ ! -e "$ADG_SD_BASE/custom/gone" ] && ok || bad "custom delete removes path"
+  custom_restore_all
+  [ ! -e "$ADG_SD_BASE/custom/gone" ] && ok || bad "custom delete not restored"
+  eq "$(custom_pending_count)" 0 "custom delete has no pending"
+)
+
+# 19. 自定义路径安全校验
+( init_env
+  is_safe_custom_path / && bad "root path accepted" || ok
+  is_safe_custom_path /data/adb/test && bad "adb path accepted" || ok
+  is_safe_custom_path relative/path && bad "relative path accepted" || ok
+  is_safe_custom_path /sdcard/demo && ok || bad "normal path rejected"
+  is_safe_custom_path /data/data/com.demo && ok || bad "app data path rejected"
+)
+
 echo "----------------------------------------"
 PASS=$(grep -c '^PASS' "$RESULTS" || true)
 FAIL=$(grep -c '^FAIL' "$RESULTS" || true)
