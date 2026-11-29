@@ -29,7 +29,7 @@ ensure_cache_async() {
   [ -f "$CACHE_DIR/.refresh.running" ] && return 0
   local need=0 now last
   now=$(date +%s)
-  if [ "$(cat "$CACHE_DIR/labels.ver" 2>/dev/null)" != "2" ] || [ ! -s "$CACHE_DIR/labels.tsv" ]; then
+  if [ "$(cat "$CACHE_DIR/labels.ver" 2>/dev/null)" != "3" ] || [ ! -s "$CACHE_DIR/labels.tsv" ]; then
     last=$(cat "$CACHE_DIR/labels.retry" 2>/dev/null || echo 0)
     [ -n "$last" ] || last=0
     if [ $((now - last)) -gt 60 ]; then
@@ -63,7 +63,9 @@ case "$cmd" in
     labfile="$CACHE_DIR/.pkglist.$$.lab"
     xpfile="$CACHE_DIR/.xp.$$"
     mgrfile="$CACHE_DIR/.mgr.$$"
-    pm_user_apps > "$pkgfile"
+    sysfile="$CACHE_DIR/.sys.$$"
+    pm_all_apps > "$pkgfile"
+    pm_system_apps > "$sysfile"
 
     if [ -s "$labels" ]; then
       awk -F'\t' 'NR==FNR { l[$1]=$2; x[$1]=$3; next } NF { p=$1; print p "\t" (p in l ? l[p] : p) "\t" (p in x ? x[p] : 0) }' \
@@ -75,12 +77,10 @@ case "$cmd" in
     # XP 模块：优先使用 dex 读到的 xposedmodule 标记
     : > "$xpfile"
     awk -F'\t' '$3 == "1" { print $1 }' "$labfile" >> "$xpfile"
-    if [ ! -f "$CACHE_DIR/labels.xpcol" ]; then
-      for db in /data/adb/lspd/config/modules_config.db /data/adb/lspd/config/modules.db; do
-        [ -f "$db" ] || continue
-        tr -c '[:print:]' '\n' < "$db" 2>/dev/null | grep -oE '[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+' >> "$xpfile"
-      done
-    fi
+    for db in /data/adb/lspd/config/modules_config.db /data/adb/lspd/config/modules.db; do
+      [ -f "$db" ] || continue
+      tr -c '[:print:]' '\n' < "$db" 2>/dev/null | grep -oE '[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+' >> "$xpfile"
+    done
     awk -F'\t' 'tolower($1) ~ /(xposed|lsposed)/ || tolower($2) ~ /(xposed|lsposed)/ { print $1 }' "$labfile" >> "$xpfile"
     awk 'NF' "$xpfile" | sort -u > "$xpfile.sorted"
     mv -f "$xpfile.sorted" "$xpfile"
@@ -92,19 +92,19 @@ case "$cmd" in
     } | sort -u > "$mgrfile"
 
     mfile=$(moved_file)
-    awk -F'\t' -v tf="$TRIGGER_FILE" -v gf="$TARGETS_FILE" -v mf="$mfile" -v xf="$xpfile" -v ff="$mgrfile" '
+    awk -F'\t' -v tf="$TRIGGER_FILE" -v gf="$TARGETS_FILE" -v mf="$mfile" -v xf="$xpfile" -v ff="$mgrfile" -v sf="$sysfile" '
       function load(f, a,   l) {
         if (f == "") return
         while ((getline l < f) > 0) { sub(/\r$/, "", l); if (l != "") a[l] = 1 }
         close(f)
       }
-      BEGIN { load(tf, T); load(gf, G); load(xf, X); load(ff, M); load(mf, A) }
+      BEGIN { load(tf, T); load(gf, G); load(xf, X); load(ff, M); load(mf, A); load(sf, S) }
       NF {
         p = $1
-        printf "%s\t%s\t%d\t%d\t%d\t%d\t%d\n", p, $2, (p in T), (p in G), (p in A), (p in X), (p in M)
+        printf "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n", p, $2, (p in T), (p in G), (p in A), (p in X), (p in M), (p in S)
       }
     ' "$labfile"
-    rm -f "$pkgfile" "$labfile" "$xpfile" "$mgrfile"
+    rm -f "$pkgfile" "$labfile" "$xpfile" "$mgrfile" "$sysfile"
     ;;
 
   status)
@@ -183,7 +183,7 @@ case "$cmd" in
     which="$1"
     case "$which" in
       all)
-        pm_user_apps > "$TARGETS_FILE.tmp" 2>/dev/null
+        pm_all_apps > "$TARGETS_FILE.tmp" 2>/dev/null
         ;;
       none)
         : > "$TARGETS_FILE.tmp"

@@ -252,6 +252,26 @@ pm_user_apps() {
   printf '%s\n' "$out" | awk 'NF' | sort -u
 }
 
+# 全部已安装应用（用户应用 + 系统应用）
+pm_all_apps() {
+  local out
+  out=$(/system/bin/pm list packages 2>/dev/null | sed 's/^package://')
+  if [ -z "$out" ]; then
+    out=$(/system/bin/cmd package list packages 2>/dev/null | sed 's/^package://')
+  fi
+  printf '%s\n' "$out" | awk 'NF' | sort -u
+}
+
+# 系统应用
+pm_system_apps() {
+  local out
+  out=$(/system/bin/pm list packages -s 2>/dev/null | sed 's/^package://')
+  if [ -z "$out" ]; then
+    out=$(/system/bin/cmd package list packages -s 2>/dev/null | sed 's/^package://')
+  fi
+  printf '%s\n' "$out" | awk 'NF' | sort -u
+}
+
 # 自动排除：桌面、输入法、系统界面（触发应用在构建目标时单独排除）
 build_excludes() {
   ensure_config

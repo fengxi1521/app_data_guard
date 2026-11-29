@@ -101,11 +101,11 @@ phase_labels() {
       date +%s > "$CACHE_DIR/labels.stamp"
       printf '1\n' > "$CACHE_DIR/labels.xpcol"
       got=$(wc -l < "$CACHE_DIR/labels.tsv" | tr -d ' ')
-      total=$(pm_user_apps 2>/dev/null | wc -l | tr -d ' ')
+      total=$(pm_all_apps 2>/dev/null | wc -l | tr -d ' ')
       [ -n "$total" ] || total=0
       # 只有全部（或几乎全部）应用都有名字时才标记完成，否则稍后继续补
       if [ "$total" -le 0 ] || [ "$got" -ge "$total" ]; then
-        printf '2\n' > "$CACHE_DIR/labels.ver"
+        printf '3\n' > "$CACHE_DIR/labels.ver"
       fi
       printf '%s labels saved=%s total=%s\n' "$(date '+%m-%d %H:%M:%S')" "$got" "$total" >> "$ERR"
     fi

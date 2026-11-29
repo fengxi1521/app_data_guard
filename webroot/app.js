@@ -168,7 +168,8 @@
         target: p[3] === '1',
         active: p[4] === '1',
         xp: p[5] === '1',
-        mgr: p[6] === '1'
+        mgr: p[6] === '1',
+        sys: p[7] === '1'
       });
     });
     list.sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'zh'); });
@@ -389,9 +390,11 @@
   function rowHtml(a, kind) {
     var checked = kind === 'trigger' ? a.trigger : a.target;
     var disabled = kind === 'target' && mode === 'trigger' && a.trigger;
-    var badge = '';
-    if (disabled) badge = '触发应用';
-    else if (a.active) badge = '已清理';
+    var badges = [];
+    if (disabled) badges.push('触发应用');
+    else if (a.active) badges.push('已清理');
+    if (a.sys) badges.push('系统');
+    var badge = badges.join(' · ');
 
     return '<div class="app-row' + (checked ? ' on' : '') + (disabled ? ' disabled' : '') +
       '" data-pkg="' + esc(a.pkg) + '" data-kind="' + kind + '" data-on="' + (checked ? '1' : '0') + '"' +
@@ -431,6 +434,7 @@
       var show = true;
       if (cat === 'xp') show = !!a.xp;
       else if (cat === 'mgr') show = !!a.mgr;
+      else if (cat === 'sys') show = !!a.sys;
       else if (cat === 'sel') show = kind === 'trigger' ? a.trigger : a.target;
       if (show && q) show = matches(a, q);
       rows[i].classList.toggle('hide', !show);
@@ -439,7 +443,7 @@
     var empty = $('empty-' + kind);
     if (empty) {
       empty.hidden = visible > 0;
-      empty.textContent = visible > 0 ? '' : (apps.length ? '没有匹配的应用' : '未读取到用户应用');
+      empty.textContent = visible > 0 ? '' : (apps.length ? '没有匹配的应用' : '未读取到应用');
     }
   }
 

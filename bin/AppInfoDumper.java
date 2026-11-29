@@ -54,7 +54,6 @@ public final class AppInfoDumper {
             System.err.println("apps=" + apps.size());
 
             Field pkgField = aiClass.getField("packageName");
-            Field flagsField = aiClass.getField("flags");
 
             // 先输出应用名：逐行 flush，图标再慢也不会让名字一起丢失
             if (wantLabels) {
@@ -67,10 +66,6 @@ public final class AppInfoDumper {
                 for (Object ai : apps) {
                     String pkg = (String) pkgField.get(ai);
                     if (pkg == null || pkg.isEmpty()) {
-                        continue;
-                    }
-                    int flags = flagsField.getInt(ai);
-                    if ((flags & 1) != 0) {
                         continue;
                     }
                     String label;
@@ -121,10 +116,6 @@ public final class AppInfoDumper {
                     for (Object ai : apps) {
                         String pkg = (String) pkgField.get(ai);
                         if (pkg == null || pkg.isEmpty()) {
-                            continue;
-                        }
-                        int flags = flagsField.getInt(ai);
-                        if ((flags & 1) != 0) {
                             continue;
                         }
                         try {
