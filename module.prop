@@ -1,6 +1,6 @@
 id=app_data_guard
 name=应用数据隔离
-version=v1.0.2
-versionCode=102
+version=v1.1.0
+versionCode=110
 author=小枫
-description=进入选定应用时自动备份并持续清理 Android/data 与 Android/media 下该应用的目录，退出应用后自动还原。仅列出用户应用，支持 KernelSU / APatch WebUI 页面。
+description=进入触发应用时自动备份并清理其他应用的 Android/data 与 Android/media 目录，退出后还原；支持全局/指定名单、多个触发应用、应用图标与玻璃质感 WebUI。KernelSU / FinaSU / APatch。

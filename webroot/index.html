@@ -3,62 +3,198 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b1020">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=110">
 </head>
 <body>
-<header class="topbar">
-  <div class="title-wrap">
-    <h1>应用数据隔离</h1>
-    <p class="sub">选中应用进入前台时备份并清理数据目录，退出后还原</p>
-  </div>
-  <button id="btn-refresh" class="icon-btn" title="刷新列表" aria-label="刷新">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
-      <polyline points="21 3 21 9 15 9"></polyline>
-    </svg>
-  </button>
-</header>
-
-<section class="stats">
-  <div class="stat"><span class="k">守护进程</span><span id="st-daemon" class="v">-</span></div>
-  <div class="stat"><span class="k">当前前台</span><span id="st-fg" class="v mono">-</span></div>
-  <div class="stat"><span class="k">正在隔离</span><span id="st-active" class="v mono">-</span></div>
-  <div class="stat"><span class="k">已选应用</span><span id="st-count" class="v">0</span></div>
-</section>
-
-<div id="banner" class="banner hidden">
-  守护进程未运行：KernelSU / APatch / FinaSU 安装模块后需要重启手机一次。
+<div class="bg" aria-hidden="true">
+  <span class="blob b1"></span>
+  <span class="blob b2"></span>
+  <span class="blob b3"></span>
 </div>
 
-<div class="toolbar">
-  <input id="search" type="search" placeholder="搜索应用名称或包名" autocomplete="off" spellcheck="false">
-  <button id="btn-restore" class="ghost-btn" title="还原所有正在隔离的应用">全部还原</button>
-</div>
+<div class="app">
+  <header class="header">
+    <div class="title-wrap">
+      <h1>应用数据隔离</h1>
+      <p class="sub">进入触发应用时清理其他应用，退出后还原</p>
+    </div>
+    <button id="btn-refresh" class="icon-btn" aria-label="刷新">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+        <polyline points="21 3 21 9 15 9"></polyline>
+      </svg>
+    </button>
+  </header>
 
-<main id="list" class="list">
-  <div class="empty">加载中…</div>
-</main>
+  <main class="content">
+    <section id="panel-status" class="tab-panel active">
+      <div class="hero glass">
+        <div class="hero-top">
+          <span id="dot" class="dot"></span>
+          <span id="hero-title" class="hero-title">检查中…</span>
+          <span class="grow"></span>
+          <span id="hero-mode" class="chip">全局</span>
+        </div>
+
+        <div class="hero-main">
+          <div class="hero-kicker">当前会话</div>
+          <div id="hero-session" class="hero-session">未触发</div>
+          <div id="hero-sub" class="hero-sub">等待进入触发应用</div>
+        </div>
+
+        <div id="hero-app" class="hero-app hidden">
+          <div id="hero-icon" class="app-icon"><span id="hero-letter" class="letter">?</span><img id="hero-img" data-icon alt=""></div>
+          <div class="hero-app-meta">
+            <div id="hero-name" class="hero-app-name">-</div>
+            <div id="hero-pkg" class="hero-app-pkg">-</div>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric"><span>已清理</span><b id="m-moved">0</b></div>
+          <div class="metric"><span>失败</span><b id="m-failed">0</b></div>
+          <div class="metric"><span>触发应用</span><b id="m-triggers">0</b></div>
+          <div class="metric"><span>当前前台</span><b id="m-fg" class="mono">-</b></div>
+        </div>
+      </div>
+
+      <div id="setup-tip" class="tip glass hidden">
+        <div class="tip-title">还没有触发应用</div>
+        <p>到「触发」里选择应用。进入它时，其他应用的外置数据会被清理；退出后自动还原。</p>
+      </div>
+
+      <div id="daemon-tip" class="tip warn hidden">
+        <div class="tip-title">守护进程未运行</div>
+        <p>安装或更新模块后需要重启手机一次。重启后仍显示未运行，请打开「诊断信息」。</p>
+      </div>
+
+      <div class="actions">
+        <button id="btn-restore" class="btn primary">立即还原</button>
+        <button id="btn-diag" class="btn">诊断信息</button>
+      </div>
+
+      <div class="note glass">
+        <p>备份使用同分区原子移动，瞬间完成、不额外占用空间。</p>
+        <p>触发期间新写入 Android/data、Android/media 的数据，会在还原时丢弃。</p>
+        <p>全局模式会清理后台应用，个别应用可能异常；请先用非重要应用测试。</p>
+      </div>
+    </section>
+
+    <section id="panel-trigger" class="tab-panel">
+      <div class="section-head">
+        <h2>触发应用</h2>
+        <span id="trigger-count" class="count">已选 0 个</span>
+      </div>
+      <p class="section-desc">进入这些应用时开始清理其他应用，退出后还原。可选择多个。</p>
+      <div class="search glass">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path>
+        </svg>
+        <input id="search-trigger" type="search" placeholder="搜索应用名称或包名" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="list-trigger" class="applist glass">
+        <div class="empty">加载中…</div>
+      </div>
+    </section>
+
+    <section id="panel-scope" class="tab-panel">
+      <div class="section-head">
+        <h2>清理范围</h2>
+        <span id="scope-count" class="count">全局</span>
+      </div>
+
+      <div id="mode-seg" class="segmented glass">
+        <button type="button" data-mode="global" class="active">全局</button>
+        <button type="button" data-mode="list">指定应用</button>
+      </div>
+
+      <div id="global-box">
+        <div class="info-card glass">
+          <div class="info-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3 5 6v5c0 4.4 3 8.4 7 10 4-1.6 7-5.6 7-10V6l-7-3Z"></path>
+              <path d="m9 12 2 2 4-4"></path>
+            </svg>
+          </div>
+          <div>
+            <b>全局清理</b>
+            <p>除触发应用、桌面、输入法、Root 管理器外，清理全部用户应用（含后台应用）。</p>
+          </div>
+        </div>
+        <div class="exclude-card glass">
+          <div class="exclude-head"><span>自动排除</span><span id="exclude-count">0 个</span></div>
+          <div id="exclude-chips" class="chips"></div>
+        </div>
+      </div>
+
+      <div id="list-box" class="hidden">
+        <div class="row-actions">
+          <button id="btn-select-all" class="mini-btn" type="button">全选</button>
+          <button id="btn-select-none" class="mini-btn" type="button">清空</button>
+        </div>
+        <div class="search glass">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path>
+          </svg>
+          <input id="search-target" type="search" placeholder="搜索要清理的应用" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="list-target" class="applist glass">
+          <div class="empty">加载中…</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar glass">
+    <button type="button" class="tab active" data-tab="status">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"></circle><path d="M12 12l4-3"></path><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"></circle>
+      </svg>
+      <span>状态</span>
+    </button>
+    <button type="button" class="tab" data-tab="trigger">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 3 5 13h6l-1 8 8-10h-6l1-8Z"></path>
+      </svg>
+      <span>触发</span>
+    </button>
+    <button type="button" class="tab" data-tab="scope">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 7h16"></path><path d="M7 7v11a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V7"></path>
+        <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path><path d="M10 11v5M14 11v5"></path>
+      </svg>
+      <span>清理</span>
+    </button>
+  </nav>
+</div>
 
 <div id="toast" class="toast"></div>
 
-<footer class="foot">
-  <p>备份采用同分区原子移动，瞬间完成且不占用额外空间。</p>
-  <p>应用运行期间新写入 Android/data、Android/media 的数据，会在退出还原时被丢弃。</p>
-  <p><button id="btn-diag" class="link-btn">诊断信息</button></p>
-</footer>
+<div id="modal-global" class="modal hidden">
+  <div class="sheet glass">
+    <h3>切换到全局清理？</h3>
+    <p>进入触发应用时，除触发应用、桌面、输入法、Root 管理器外的所有用户应用都会被清理，<b>包括正在后台运行的应用</b>，个别应用可能异常或崩溃。</p>
+    <p class="muted">退出触发应用后会自动还原；触发期间新写入的数据会被丢弃。</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="btn-global-cancel">取消</button>
+      <button type="button" class="btn danger" id="btn-global-ok">仍然切换</button>
+    </div>
+  </div>
+</div>
 
 <div id="diag" class="modal hidden">
-  <div class="modal-box">
-    <div class="modal-head">
-      <span>诊断信息</span>
-      <button id="btn-diag-close" class="link-btn">关闭</button>
+  <div class="sheet glass modal-wide">
+    <div class="sheet-head">
+      <h3>诊断信息</h3>
+      <button type="button" class="link-btn" id="btn-diag-close">关闭</button>
     </div>
     <pre id="diag-out"></pre>
   </div>
 </div>
 
-<script src="app.js"></script>
+<script src="app.js?v=110"></script>
 </body>
 </html>
