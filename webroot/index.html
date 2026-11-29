@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>应用数据隔离</title>
-<link rel="stylesheet" href="style.css?v=122">
+<link rel="stylesheet" href="style.css?v=123">
 </head>
 <body>
 <div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
@@ -27,7 +27,7 @@
       <div class="glass mode-card">
         <div class="mode-head">
           <span class="mode-title">运行模式</span>
-          <span class="mode-desc" id="mode-desc">进入触发应用时清理其他应用</span>
+          <span class="mode-desc" id="mode-desc">触发应用运行时清理其他应用</span>
         </div>
         <div class="segmented compact" id="mode-seg">
           <button data-mode="trigger" class="active">触发模式</button>
@@ -96,7 +96,7 @@
         <h2>触发应用</h2>
         <span class="count" id="trigger-count">已选 0 个</span>
       </div>
-      <p class="section-desc">进入这些应用时开始清理；退出后自动还原。</p>
+      <p class="section-desc">这些应用在前台或后台运行时持续清理；完全退出后自动还原。</p>
       <div class="banner glass hidden" id="trigger-global-banner">
         <div>当前是全局模式，触发应用不会生效。</div>
         <button class="mini-btn" id="btn-switch-trigger">切换到触发模式</button>
@@ -131,7 +131,7 @@
           </div>
           <div>
             <b>全部其他应用</b>
-            <p>触发模式下，进入触发应用时清理除触发应用、桌面、输入法、Root 管理器外的全部用户应用。</p>
+            <p>触发模式下，触发应用在前台或后台运行时，持续清理除触发应用、桌面、输入法、Root 管理器外的全部用户应用。</p>
           </div>
         </div>
         <div class="glass exclude-card">
@@ -195,6 +195,6 @@
   </div>
 </div>
 
-<script src="app.js?v=122"></script>
+<script src="app.js?v=123"></script>
 </body>
 </html>

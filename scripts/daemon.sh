@@ -100,34 +100,29 @@ while true; do
     continue
   fi
 
+  # 触发模式：触发应用只要还在运行（前台或后台）就持续清理，完全退出后还原
+  trig=$(running_trigger)
+  if [ -z "$trig" ]; then
+    if session_active; then session_end; fi
+    rm -f "$FG_FILE" 2>/dev/null
+    sleep "$POLL_SESSION"
+    continue
+  fi
+
+  st=$(get_session_trigger)
+  if [ "$st" != "$trig" ]; then
+    if [ -n "$st" ]; then session_end; fi
+    session_begin "$trig"
+    printf '%s' "$trig" > "$FG_FILE"
+    sleep "$POLL_SESSION"
+    continue
+  fi
+
   if is_screen_off; then
     sleep "$POLL_OFF"
-    continue
-  fi
-
-  fg=$(get_foreground)
-  if [ -z "$fg" ]; then
-    sleep 10
-    continue
-  fi
-  if is_transient "$fg"; then
-    sleep "$POLL_SESSION"
-    continue
-  fi
-  printf '%s' "$fg" > "$FG_FILE"
-
-  if is_trigger "$fg"; then
-    st=$(get_session_trigger)
-    if [ "$st" != "$fg" ]; then
-      if [ -n "$st" ]; then session_end; fi
-      session_begin "$fg"
-    else
-      retry_failed "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP"
-      scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$fg"
-    fi
-    sleep "$POLL_SESSION"
   else
-    if session_active; then session_end; fi
+    retry_failed "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP"
+    scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trig"
     sleep "$POLL_SESSION"
   fi
 done

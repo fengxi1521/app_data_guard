@@ -271,6 +271,49 @@ get_foreground() {
   printf '%s' "$pkg"
 }
 
+# 进程是否正在运行（包含 pkg:xxx 子进程）
+pkg_running() {
+  local pkg="$1" list
+  [ -n "$pkg" ] || return 1
+  list=$(/system/bin/ps -A -o NAME 2>/dev/null)
+  [ -n "$list" ] || list=$(ps -A -o NAME 2>/dev/null)
+  [ -n "$list" ] || list=$(ps -A 2>/dev/null)
+  [ -n "$list" ] || list=$(ps 2>/dev/null)
+  [ -n "$list" ] || return 1
+  printf '%s\n' "$list" | awk -v p="$pkg" '
+    { n=$NF; sub(/^.*\//, "", n); sub(/:.*/, "", n); if (n == p) { f=1; exit } }
+    END { exit f ? 0 : 1 }'
+}
+
+# 输出正在运行的触发应用（每行一个）
+running_triggers() {
+  local list
+  [ -s "$TRIGGER_FILE" ] || return 0
+  list=$(/system/bin/ps -A -o NAME 2>/dev/null)
+  [ -n "$list" ] || list=$(ps -A -o NAME 2>/dev/null)
+  [ -n "$list" ] || list=$(ps -A 2>/dev/null)
+  [ -n "$list" ] || list=$(ps 2>/dev/null)
+  [ -n "$list" ] || return 0
+  printf '%s\n' "$list" | awk -v tf="$TRIGGER_FILE" '
+    BEGIN { while ((getline l < tf) > 0) { gsub(/^[ \t]+|[ \t]+$/, "", l); if (l != "") t[l]=1 } }
+    { n=$NF; sub(/^.*\//, "", n); sub(/:.*/, "", n); if (n in t) print n }' | sort -u
+}
+
+# 选取当前要生效的触发应用：多个同时运行时优先前台
+running_trigger() {
+  local all fg
+  all=$(running_triggers)
+  [ -n "$all" ] || return 0
+  if [ "$(printf '%s\n' "$all" | wc -l | tr -d ' ')" -gt 1 ]; then
+    fg=$(get_foreground 2>/dev/null)
+    if is_trigger "$fg" && printf '%s\n' "$all" | grep -Fxq "$fg"; then
+      printf '%s' "$fg"
+      return 0
+    fi
+  fi
+  printf '%s' "$(printf '%s\n' "$all" | head -n 1)"
+}
+
 lock_acquire() {
   local i=0
   while ! mkdir "$LOCK_DIR" 2>/dev/null; do

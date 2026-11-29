@@ -196,6 +196,40 @@ mkmedia() {
   [ -e "$ADG_SD_BASE/Android/data/com.b/file.txt" ] && ok || bad "disabled boot restores"
 )
 
+# 11. 触发应用在前台或后台运行都算触发；进程结束后不再触发
+( init_env
+  ensure_config
+  cp "$(command -v sleep)" "$T/com.test.run" 2>/dev/null || cp /bin/sleep "$T/com.test.run"
+  chmod +x "$T/com.test.run"
+  "$T/com.test.run" 30 &
+  p=$!
+  sleep 0.3
+  printf 'com.test.run\n' > "$TRIGGER_FILE"
+  eq "$(running_triggers)" "com.test.run" "running trigger detected"
+  eq "$(running_trigger)" "com.test.run" "running_trigger picks"
+  eq "$(pkg_running com.test.run && echo 1)" 1 "pkg_running true"
+  kill "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
+  sleep 0.3
+  eq "$(running_triggers)" "" "exited trigger not detected"
+  eq "$(running_trigger)" "" "no running trigger"
+  eq "$(pkg_running com.test.run && echo 1 || echo 0)" 0 "pkg_running false"
+)
+
+# 12. 子进程 pkg:xxx 也算触发应用在运行
+( init_env
+  ensure_config
+  cp "$(command -v sleep)" "$T/com.test.sub:push" 2>/dev/null || cp /bin/sleep "$T/com.test.sub:push"
+  chmod +x "$T/com.test.sub:push"
+  "$T/com.test.sub:push" 30 &
+  p=$!
+  sleep 0.3
+  printf 'com.test.sub\n' > "$TRIGGER_FILE"
+  eq "$(running_trigger)" "com.test.sub" "subprocess counts as running"
+  kill "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
+)
+
 echo "----------------------------------------"
 PASS=$(grep -c '^PASS' "$RESULTS" || true)
 FAIL=$(grep -c '^FAIL' "$RESULTS" || true)

@@ -320,7 +320,7 @@
     globalActive = st.global_active === '1';
 
     $('dot').className = 'dot ' + (daemon ? 'ok' : 'bad');
-    $('mode-desc').textContent = mode === 'global' ? '无需进入应用，持续清理指定名单' : '进入触发应用时清理其他应用';
+    $('mode-desc').textContent = mode === 'global' ? '无需进入应用，持续清理指定名单' : '触发应用运行时清理其他应用';
 
     $$('#mode-seg button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mode') === mode);
@@ -354,7 +354,7 @@
       if (trigPkg) {
         $('hero-session').textContent = trig ? trig.label : trigPkg;
         $('hero-sub').textContent = phase === 'trigger'
-          ? ('已清理 ' + (st.moved || '0') + ' 个应用，退出后还原')
+          ? ('已清理 ' + (st.moved || '0') + ' 个应用，完全退出后还原')
           : '会话准备中';
         setHeroApp({ pkg: trigPkg, label: trig ? trig.label : trigPkg });
       } else {
