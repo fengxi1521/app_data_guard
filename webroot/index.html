@@ -28,6 +28,10 @@
   <div class="stat"><span class="k">已选应用</span><span id="st-count" class="v">0</span></div>
 </section>
 
+<div id="banner" class="banner hidden">
+  守护进程未运行：KernelSU / APatch 安装模块后需要重启手机一次。
+</div>
+
 <div class="toolbar">
   <input id="search" type="search" placeholder="搜索应用名称或包名" autocomplete="off" spellcheck="false">
   <button id="btn-restore" class="ghost-btn" title="还原所有正在隔离的应用">全部还原</button>
@@ -42,7 +46,18 @@
 <footer class="foot">
   <p>备份采用同分区原子移动，瞬间完成且不占用额外空间。</p>
   <p>应用运行期间新写入 Android/data、Android/media 的数据，会在退出还原时被丢弃。</p>
+  <p><button id="btn-diag" class="link-btn">诊断信息</button></p>
 </footer>
+
+<div id="diag" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span>诊断信息</span>
+      <button id="btn-diag-close" class="link-btn">关闭</button>
+    </div>
+    <pre id="diag-out"></pre>
+  </div>
+</div>
 
 <script src="app.js"></script>
 </body>

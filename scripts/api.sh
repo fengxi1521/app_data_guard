@@ -11,20 +11,17 @@ ensure_dirs
 cmd="$1"
 [ $# -gt 0 ] && shift
 
-refresh_labels_if_needed() {
-  local now stamp
-  now=$(date +%s)
-  stamp=$(cat "$CACHE_DIR/labels.stamp" 2>/dev/null || echo 0)
-  if [ ! -s "$CACHE_DIR/labels.tsv" ] || [ $((now - stamp)) -gt 86400 ]; then
-    sh "$MODDIR/scripts/labels.sh" >/dev/null 2>&1
-  fi
-}
-
 case "$cmd" in
   list)
-    refresh_labels_if_needed
     active=$(cat "$ACTIVE_FILE" 2>/dev/null)
-    pm list packages -3 2>/dev/null | sed 's/^package://' | sort > "$CACHE_DIR/pkglist.tmp"
+    /system/bin/pm list packages -3 2>/dev/null | sed 's/^package://' | sort > "$CACHE_DIR/pkglist.tmp"
+    if [ ! -s "$CACHE_DIR/pkglist.tmp" ]; then
+      /system/bin/cmd package list packages -3 2>/dev/null | sed 's/^package://' | sort > "$CACHE_DIR/pkglist.tmp"
+    fi
+    if [ ! -s "$CACHE_DIR/pkglist.tmp" ]; then
+      echo "ERR:读取应用列表失败（pm 返回为空）"
+      exit 0
+    fi
     if [ -s "$CACHE_DIR/labels.tsv" ]; then
       awk -F'\t' 'NR==FNR { l[$1]=$2; next } { p=$1; if (p in l) print p "\t" l[p]; else print p "\t" p }' \
         "$CACHE_DIR/labels.tsv" "$CACHE_DIR/pkglist.tmp" > "$CACHE_DIR/joined.tmp" 2>/dev/null
@@ -64,8 +61,32 @@ case "$cmd" in
     ;;
 
   refresh)
-    sh "$MODDIR/scripts/labels.sh" >/dev/null 2>&1
+    now=$(date +%s)
+    stamp=$(cat "$CACHE_DIR/labels.stamp" 2>/dev/null || echo 0)
+    if [ ! -s "$CACHE_DIR/labels.tsv" ] || [ $((now - stamp)) -gt 86400 ]; then
+      sh "$MODDIR/scripts/labels.sh" >/dev/null 2>&1
+    fi
     echo "OK"
+    ;;
+
+  diag)
+    echo "module_dir=$MODDIR"
+    echo "uid=$(id -u 2>/dev/null)"
+    echo "pm_path=$(command -v pm 2>/dev/null || echo missing)"
+    echo "cmd_path=$(command -v cmd 2>/dev/null || echo missing)"
+    echo "pm_user_apps=$(/system/bin/pm list packages -3 2>/dev/null | wc -l | tr -d ' ')"
+    echo "cmd_user_apps=$(/system/bin/cmd package list packages -3 2>/dev/null | wc -l | tr -d ' ')"
+    echo "storage_base=$(sd_base)"
+    echo "data_dir_exists=$([ -d "$(sd_base)/Android/data" ] && echo yes || echo no)"
+    echo "watch_count=$(grep -c . "$WATCH_FILE" 2>/dev/null || echo 0)"
+    pid=$(cat "$PID_FILE" 2>/dev/null)
+    alive=0
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=1
+    echo "daemon_pid=$pid alive=$alive"
+    echo "--- daemon.log"
+    tail -n 15 "$LOG_FILE" 2>/dev/null
+    echo "--- service.log"
+    tail -n 20 "$LOG_DIR/service.log" 2>/dev/null
     ;;
 
   restoreall|recover_boot)

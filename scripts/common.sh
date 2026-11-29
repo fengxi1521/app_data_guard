@@ -2,6 +2,10 @@
 # 公共配置与函数
 
 MODDIR="${MODDIR:-/data/adb/modules/app_data_guard}"
+export MODDIR
+if [ -z "$ANDROID_ROOT" ]; then export ANDROID_ROOT=/system; fi
+if [ -z "$ANDROID_DATA" ]; then export ANDROID_DATA=/data; fi
+
 DATA_DIR=/data/adb/app_data_guard
 CONFIG_DIR="$DATA_DIR/config"
 STATE_DIR="$DATA_DIR/state"
@@ -65,10 +69,10 @@ is_transient() {
 
 get_foreground() {
   local line pkg
-  line=$(dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity')
+  line=$(/system/bin/dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity')
   pkg=$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | head -n1 | cut -d/ -f1)
   if [ -z "$pkg" ]; then
-    line=$(dumpsys window 2>/dev/null | grep -m1 -E 'mCurrentFocus|mFocusedApp')
+    line=$(/system/bin/dumpsys window 2>/dev/null | grep -m1 -E 'mCurrentFocus|mFocusedApp')
     pkg=$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | head -n1 | cut -d/ -f1)
   fi
   printf '%s' "$pkg"

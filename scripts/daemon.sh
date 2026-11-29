@@ -8,6 +8,7 @@ export PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/sbin:/system/bi
 
 ensure_dirs
 printf '%s\n' "$$" > "$PID_FILE"
+log_msg "守护进程启动 (pid=$$)"
 
 # 开机/重启后处理遗留的备份
 recover_all

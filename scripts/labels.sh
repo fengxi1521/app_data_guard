@@ -12,7 +12,12 @@ ERR="$CACHE_DIR/labels.err"
 
 [ -f "$DEX" ] || exit 1
 
-/system/bin/app_process -Djava.class.path="$DEX" /system/bin LabelDumper > "$OUT.tmp" 2>"$ERR"
+# 限制执行时间，避免个别 ROM 上 app_process 卡住导致 WebUI 无响应
+if command -v timeout >/dev/null 2>&1; then
+  timeout 12 /system/bin/app_process -Djava.class.path="$DEX" /system/bin LabelDumper > "$OUT.tmp" 2>"$ERR"
+else
+  /system/bin/app_process -Djava.class.path="$DEX" /system/bin LabelDumper > "$OUT.tmp" 2>"$ERR"
+fi
 
 if [ -s "$OUT.tmp" ]; then
   mv -f "$OUT.tmp" "$OUT"
