@@ -285,6 +285,14 @@ mkmedia() {
   eq "$(get_interval)" 30 "invalid interval unchanged"
 )
 
+# 16. 强制还原会清除暂停标记
+( init_env
+  ensure_config
+  : > "$STATE_DIR/pause"
+  recover_all force
+  [ ! -f "$STATE_DIR/pause" ] && ok || bad "pause cleared by force restore"
+)
+
 echo "----------------------------------------"
 PASS=$(grep -c '^PASS' "$RESULTS" || true)
 FAIL=$(grep -c '^FAIL' "$RESULTS" || true)

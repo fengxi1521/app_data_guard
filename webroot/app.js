@@ -753,7 +753,7 @@
   function restoreAll() {
     toast('正在还原…');
     api('restoreall', 300000).then(function () {
-      toast('已还原全部数据');
+      toast('已还原全部数据，触发应用退出前不会再次清理');
       return loadAll();
     }).catch(function (e) {
       toast(e && e.message ? e.message : '还原失败');

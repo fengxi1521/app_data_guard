@@ -815,6 +815,6 @@ recover_all() {
     restore_pkg "$pkg"
   done
   rm -rf "$PENDING_DIR" 2>/dev/null
-  rm -f "$STATE_DIR/active" 2>/dev/null
+  rm -f "$STATE_DIR/active" "$STATE_DIR/pause" 2>/dev/null
   lock_release
 }

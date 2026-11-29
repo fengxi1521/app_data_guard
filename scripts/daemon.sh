@@ -101,6 +101,16 @@ while true; do
     continue
   fi
 
+  # 手动还原后暂停，避免触发应用仍在运行时立刻又被清理
+  if [ -f "$STATE_DIR/pause" ]; then
+    if [ -z "$(running_trigger)" ]; then
+      rm -f "$STATE_DIR/pause" 2>/dev/null
+      log_msg "触发应用已退出，解除清理暂停"
+    fi
+    sleep "$POLL_SESSION"
+    continue
+  fi
+
   # 触发模式：触发应用只要还在运行（前台或后台）就持续清理，完全退出后还原
   trig=$(running_trigger)
   if [ -z "$trig" ]; then

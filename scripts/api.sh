@@ -238,6 +238,8 @@ case "$cmd" in
     ;;
 
   restoreall)
+    ensure_dirs
+    : > "$STATE_DIR/pause" 2>/dev/null
     set_enabled 0
     if global_active; then global_end; fi
     if session_active; then session_end; fi

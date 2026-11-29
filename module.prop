@@ -1,7 +1,7 @@
 id=app_data_guard
 name=应用数据隔离
-version=v1.3.0
-versionCode=130
+version=v1.3.1
+versionCode=131
 author=小枫
 description=触发应用在前台或后台运行时持续清理其他应用，完全退出后处理；支持自动/手动恢复、可调检测频率与全局指定名单。玻璃质感 WebUI。KernelSU / FinaSU / APatch。
 updateJson=https://raw.githubusercontent.com/fengxi1521/app_data_guard/main/update.json
