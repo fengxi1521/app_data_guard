@@ -2,6 +2,11 @@
 # 生成应用名与图标缓存（app_process + 反射，无需额外依赖）
 
 MODDIR="${MODDIR:-/data/adb/modules/app_data_guard}"
+case "$MODDIR" in
+  *"/scripts") MODDIR="${MODDIR%/scripts}" ;;
+  "scripts") MODDIR="." ;;
+esac
+[ -d "$MODDIR" ] || MODDIR=/data/adb/modules/app_data_guard
 . "$MODDIR/scripts/common.sh"
 
 ensure_config

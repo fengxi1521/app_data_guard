@@ -1,7 +1,11 @@
 #!/system/bin/sh
 # WebUI / 守护进程调用的接口
 
-MODDIR="${0%/*}"
+MODDIR="${MODDIR:-${0%/*}}"
+case "$MODDIR" in
+  *"/scripts") MODDIR="${MODDIR%/scripts}" ;;
+  "scripts") MODDIR="." ;;
+esac
 [ -d "$MODDIR" ] || MODDIR=/data/adb/modules/app_data_guard
 export MODDIR
 export PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/sbin:/system/bin:/system/xbin:$PATH
@@ -234,8 +238,8 @@ case "$cmd" in
     echo "session_trigger=$(get_session_trigger)"
     echo "moved=$(count_lines "$(moved_file)") failed=$(count_lines "$(failed_file)")"
     echo "backup_dirs=$(ls -1 "$BACKUP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
-    echo "dex_bytes=$(wc -c < "$MODDIR/bin/appinfo.dex" 2>/dev/null | tr -d ' ')"
-    echo "labels_lines=$(wc -l < "$CACHE_DIR/labels.tsv" 2>/dev/null | tr -d ' ')"
+    echo "dex_bytes=$( [ -f "$MODDIR/bin/appinfo.dex" ] && wc -c < "$MODDIR/bin/appinfo.dex" | tr -d ' ' || echo 0 )"
+    echo "labels_lines=$( [ -f "$CACHE_DIR/labels.tsv" ] && wc -l < "$CACHE_DIR/labels.tsv" | tr -d ' ' || echo 0 )"
     echo "icons=$(ls -1 "$ICON_DIR" 2>/dev/null | grep -c '\.png$')"
     echo "icons_stamp=$(cat "$ICONS_STAMP" 2>/dev/null)"
     echo "appinfo_log:"

@@ -1,7 +1,11 @@
 #!/system/bin/sh
 # 守护进程：触发模式 / 全局模式
 
-MODDIR="${0%/*}"
+MODDIR="${MODDIR:-${0%/*}}"
+case "$MODDIR" in
+  *"/scripts") MODDIR="${MODDIR%/scripts}" ;;
+  "scripts") MODDIR="." ;;
+esac
 [ -d "$MODDIR" ] || MODDIR=/data/adb/modules/app_data_guard
 export MODDIR
 export PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/sbin:/system/bin:/system/xbin:$PATH
