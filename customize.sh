@@ -14,6 +14,7 @@ mkdir -p /data/adb/app_data_guard/config \
          /data/adb/app_data_guard/cache \
          /data/adb/app_data_guard/logs
 chmod 700 /data/adb/app_data_guard 2>/dev/null
+rm -f /data/adb/app_data_guard/cache/excludes.txt 2>/dev/null
 
 if [ -f "$MODPATH/service.sh" ]; then chmod 0755 "$MODPATH/service.sh"; fi
 if [ -f "$MODPATH/uninstall.sh" ]; then chmod 0755 "$MODPATH/uninstall.sh"; fi

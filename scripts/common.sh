@@ -270,7 +270,7 @@ pm_user_apps() {
   printf '%s\n' "$out" | awk 'NF' | sort -u
 }
 
-# 自动排除：桌面、输入法、系统界面、Root 管理器（触发应用在构建目标时单独排除）
+# 自动排除：桌面、输入法、系统界面（触发应用在构建目标时单独排除）
 build_excludes() {
   ensure_config
   now=$(date +%s)
@@ -296,12 +296,6 @@ build_excludes() {
   ime list -s 2>/dev/null | sed 's#/.*##' | awk 'NF' >> "$tmp"
   def_ime=$(settings get secure default_input_method 2>/dev/null | cut -d/ -f1)
   case "$def_ime" in ''|null|*[!A-Za-z0-9._]*) ;; *) printf '%s\n' "$def_ime" >> "$tmp" ;; esac
-
-  # Root 管理器：包名或标签匹配
-  pm_user_apps | grep -Ei 'finasu|kernelsu|apatch|magisk|mmrl' >> "$tmp" 2>/dev/null
-  if [ -s "$CACHE_DIR/labels.tsv" ]; then
-    awk -F'\t' 'tolower($2) ~ /(finasu|kernelsu|magisk|apatch|mmrl)/ { print $1 }' "$CACHE_DIR/labels.tsv" >> "$tmp" 2>/dev/null
-  fi
 
   awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$tmp" | sort -u > "$EXCLUDES_CACHE"
   rm -f "$tmp"
