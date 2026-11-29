@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.4.1
+
+- 修复应用名称、图标、XP 模块全部读取失败的根本原因：app_process 启动时没有准备 Looper，`ActivityThread.systemMain()` 抛异常
+- 现在先调用 `Looper.prepareMainLooper()`，并增加不依赖 systemMain 的 `attach(true,0)` 兜底
+- 应用名/图标生成日志会输出真正的异常原因，诊断信息展示更多日志与 `xp_modules` 数量
+- 名称生成失败后的自动重试从 5 分钟缩短到 1 分钟
+
 ## v1.4.0
 
 - 大幅降低触发页、清理页列表滑动卡顿：图标改为本地静态文件按需加载，不再随滚动反复调用 shell / base64

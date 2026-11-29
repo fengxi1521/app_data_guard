@@ -32,7 +32,7 @@ ensure_cache_async() {
   if [ "$(cat "$CACHE_DIR/labels.ver" 2>/dev/null)" != "2" ] || [ ! -s "$CACHE_DIR/labels.tsv" ]; then
     last=$(cat "$CACHE_DIR/labels.retry" 2>/dev/null || echo 0)
     [ -n "$last" ] || last=0
-    if [ $((now - last)) -gt 300 ]; then
+    if [ $((now - last)) -gt 60 ]; then
       date +%s > "$CACHE_DIR/labels.retry" 2>/dev/null
       need=1
     fi
@@ -40,7 +40,7 @@ ensure_cache_async() {
   if [ "$need" = 0 ] && [ -z "$(ls -A "$ICON_DIR" 2>/dev/null)" ]; then
     last=$(cat "$CACHE_DIR/icons.retry" 2>/dev/null || echo 0)
     [ -n "$last" ] || last=0
-    if [ $((now - last)) -gt 300 ]; then
+    if [ $((now - last)) -gt 120 ]; then
       date +%s > "$CACHE_DIR/icons.retry" 2>/dev/null
       need=1
     fi
@@ -318,11 +318,13 @@ case "$cmd" in
     echo "backup_dirs=$(ls -1 "$BACKUP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
     echo "dex_bytes=$( [ -f "$MODDIR/bin/appinfo.dex" ] && wc -c < "$MODDIR/bin/appinfo.dex" | tr -d ' ' || echo 0 )"
     echo "labels_lines=$( [ -f "$CACHE_DIR/labels.tsv" ] && wc -l < "$CACHE_DIR/labels.tsv" | tr -d ' ' || echo 0 )"
+    echo "labels_ver=$(cat "$CACHE_DIR/labels.ver" 2>/dev/null || echo 0)"
+    echo "xp_modules=$( [ -f "$CACHE_DIR/labels.tsv" ] && awk -F'\t' '$3=="1"{n++} END{print n+0}' "$CACHE_DIR/labels.tsv" || echo 0 )"
     echo "icons=$(ls -1 "$ICON_DIR" 2>/dev/null | grep -c '\.png$')"
     echo "web_icons=$(ls -1 "$MODDIR/webroot/cache/icons" 2>/dev/null | grep -c '\.png$')"
     echo "icons_stamp=$(cat "$ICONS_STAMP" 2>/dev/null)"
     echo "appinfo_log:"
-    tail -n 4 "$LOG_DIR/appinfo.log" 2>/dev/null
+    tail -n 12 "$LOG_DIR/appinfo.log" 2>/dev/null
     echo "selftest:"
     st="$CACHE_DIR/.selftest.$$"
     CLASSPATH="$MODDIR/bin/appinfo.dex" timeout 15 app_process \
@@ -331,7 +333,7 @@ case "$cmd" in
     echo "rc=$?"
     echo "out_lines=$(wc -l < "$st.out" 2>/dev/null | tr -d ' ')"
     echo "out_head=$(head -n 1 "$st.out" 2>/dev/null | tr '\t' ' ')"
-    echo "err_head=$(head -c 240 "$st.err" 2>/dev/null | tr '\n' ' ')"
+    echo "err_head=$(head -c 600 "$st.err" 2>/dev/null | tr '\n' ' ')"
     rm -f "$st.out" "$st.err"
     echo "daemon_log:"
     tail -n 4 "$LOG_FILE" 2>/dev/null
