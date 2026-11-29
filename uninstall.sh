@@ -11,7 +11,7 @@ fi
 sleep 1
 
 if [ -f "$MODDIR/scripts/common.sh" ]; then
-  MODDIR="$MODDIR" sh -c '. "$MODDIR/scripts/common.sh"; recover_all' >/dev/null 2>&1
+  MODDIR="$MODDIR" sh -c '. "$MODDIR/scripts/common.sh"; recover_all force' >/dev/null 2>&1
 fi
 
 # 仍有未还原的备份时保留数据目录，避免误删

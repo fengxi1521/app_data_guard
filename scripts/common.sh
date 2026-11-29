@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 公共配置与函数（v1.1.0 触发式多应用会话）
+# 公共配置与函数（v1.2.0：触发模式 + 全局模式）
 
 MODDIR="${MODDIR:-/data/adb/modules/app_data_guard}"
 export MODDIR
@@ -16,6 +16,8 @@ ICON_DIR="$CACHE_DIR/icons"
 
 TRIGGER_FILE="$CONFIG_DIR/triggers"
 MODE_FILE="$CONFIG_DIR/mode"
+SCOPE_FILE="$CONFIG_DIR/scope"
+ENABLED_FILE="$CONFIG_DIR/enabled"
 TARGETS_FILE="$CONFIG_DIR/targets"
 CFG_VERSION_FILE="$CONFIG_DIR/version"
 
@@ -26,6 +28,12 @@ MOVED_FILE="$SESSION_DIR/moved"
 FAILED_FILE="$SESSION_DIR/failed"
 RETRY_STAMP="$SESSION_DIR/retry.stamp"
 
+GLOBAL_DIR="$STATE_DIR/global"
+GLOBAL_ACTIVE="$GLOBAL_DIR/active"
+GLOBAL_MOVED="$GLOBAL_DIR/moved"
+GLOBAL_FAILED="$GLOBAL_DIR/failed"
+GLOBAL_RETRY="$GLOBAL_DIR/retry.stamp"
+
 FG_FILE="$STATE_DIR/foreground"
 PID_FILE="$STATE_DIR/daemon.pid"
 LOCK_DIR="$STATE_DIR/lock"
@@ -34,27 +42,63 @@ LOG_FILE="$LOG_DIR/daemon.log"
 EXCLUDES_CACHE="$CACHE_DIR/excludes.txt"
 EXCLUDES_STAMP="$CACHE_DIR/excludes.stamp"
 TARGETS_CACHE="$CACHE_DIR/targets.txt"
+GLOBAL_TARGETS_CACHE="$CACHE_DIR/global_targets.txt"
+ICONS_STAMP="$CACHE_DIR/icons.stamp"
 
 # 轮询间隔（秒）
 POLL_SESSION=3
 POLL_IDLE=3
-POLL_OFF=10
+POLL_OFF=15
 POLL_NOTRIGGER=30
+POLL_GLOBAL=10
+POLL_GLOBAL_OFF=20
+POLL_GLOBAL_RECONCILE=60
 
 ensure_dirs() {
-  mkdir -p "$CONFIG_DIR" "$STATE_DIR" "$SESSION_DIR" "$BACKUP_DIR" "$CACHE_DIR" "$ICON_DIR" "$LOG_DIR" 2>/dev/null
+  mkdir -p "$CONFIG_DIR" "$STATE_DIR" "$SESSION_DIR" "$GLOBAL_DIR" \
+           "$BACKUP_DIR" "$CACHE_DIR" "$ICON_DIR" "$LOG_DIR" 2>/dev/null
   chmod 700 "$DATA_DIR" 2>/dev/null
 }
 
 ensure_config() {
   ensure_dirs
+
+  # 归档 v1.0.x 的 watched 配置
   if [ -f "$CONFIG_DIR/watched" ] && [ ! -f "$CONFIG_DIR/watched.v1.bak" ]; then
     mv -f "$CONFIG_DIR/watched" "$CONFIG_DIR/watched.v1.bak" 2>/dev/null
   fi
+
+  ver=$(cat "$CFG_VERSION_FILE" 2>/dev/null)
+  if [ "$ver" != "3" ]; then
+    # v1.1.x：mode=global 表示触发时清理“其他全部”，mode=list 表示触发时清理名单
+    old=$(cat "$MODE_FILE" 2>/dev/null)
+    case "$old" in
+      list) printf 'list\n' > "$SCOPE_FILE" ;;
+      *)    printf 'all\n'  > "$SCOPE_FILE" ;;
+    esac
+    printf 'trigger\n' > "$MODE_FILE"
+    printf '0\n' > "$ENABLED_FILE"
+    printf '3\n' > "$CFG_VERSION_FILE"
+  fi
+
   [ -f "$TRIGGER_FILE" ] || : > "$TRIGGER_FILE"
   [ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE"
-  [ -f "$MODE_FILE" ] || printf 'global\n' > "$MODE_FILE"
-  [ -f "$CFG_VERSION_FILE" ] || printf '2\n' > "$CFG_VERSION_FILE"
+  [ -f "$MODE_FILE" ] || printf 'trigger\n' > "$MODE_FILE"
+  [ -f "$SCOPE_FILE" ] || printf 'all\n' > "$SCOPE_FILE"
+  [ -f "$ENABLED_FILE" ] || printf '0\n' > "$ENABLED_FILE"
+
+  case "$(cat "$MODE_FILE" 2>/dev/null)" in
+    trigger|global) ;;
+    *) printf 'trigger\n' > "$MODE_FILE" ;;
+  esac
+  case "$(cat "$SCOPE_FILE" 2>/dev/null)" in
+    all|list) ;;
+    *) printf 'all\n' > "$SCOPE_FILE" ;;
+  esac
+  case "$(cat "$ENABLED_FILE" 2>/dev/null)" in
+    0|1) ;;
+    *) printf '0\n' > "$ENABLED_FILE" ;;
+  esac
 }
 
 log_msg() {
@@ -92,25 +136,38 @@ app_path() { # $1=包名 $2=data|media
 
 get_mode() {
   m=$(cat "$MODE_FILE" 2>/dev/null)
-  [ "$m" = "list" ] || m=global
+  [ "$m" = "global" ] || m=trigger
   echo "$m"
+}
+
+get_scope() {
+  s=$(cat "$SCOPE_FILE" 2>/dev/null)
+  [ "$s" = "list" ] || s=all
+  echo "$s"
+}
+
+get_enabled() {
+  [ "$(cat "$ENABLED_FILE" 2>/dev/null)" = "1" ] && echo 1 || echo 0
+}
+
+set_enabled() { printf '%s\n' "$1" > "$ENABLED_FILE"; }
+
+is_global_enabled() {
+  [ "$(get_mode)" = "global" ] && [ "$(get_enabled)" = "1" ]
 }
 
 is_trigger() {
   [ -n "$1" ] && [ -f "$TRIGGER_FILE" ] && grep -Fxq "$1" "$TRIGGER_FILE" 2>/dev/null
 }
 
-is_target() {
-  [ -n "$1" ] && [ -f "$TARGETS_CACHE" ] && grep -Fxq "$1" "$TARGETS_CACHE" 2>/dev/null
+is_target_config() {
+  [ -n "$1" ] && [ -f "$TARGETS_FILE" ] && grep -Fxq "$1" "$TARGETS_FILE" 2>/dev/null
 }
 
-session_active() {
-  [ -s "$SESSION_TRIGGER_FILE" ]
-}
+session_active() { [ -s "$SESSION_TRIGGER_FILE" ]; }
+get_session_trigger() { cat "$SESSION_TRIGGER_FILE" 2>/dev/null; }
 
-get_session_trigger() {
-  cat "$SESSION_TRIGGER_FILE" 2>/dev/null
-}
+global_active() { [ -s "$GLOBAL_ACTIVE" ]; }
 
 pm_user_apps() {
   local out
@@ -121,7 +178,7 @@ pm_user_apps() {
   printf '%s\n' "$out" | awk 'NF' | sort -u
 }
 
-# 自动排除：桌面、输入法、系统界面、Root 管理器、触发应用
+# 自动排除：桌面、输入法、系统界面、Root 管理器（触发应用在构建目标时单独排除）
 build_excludes() {
   ensure_config
   now=$(date +%s)
@@ -154,30 +211,39 @@ build_excludes() {
     awk -F'\t' 'tolower($2) ~ /(finasu|kernelsu|magisk|apatch|mmrl)/ { print $1 }' "$CACHE_DIR/labels.tsv" >> "$tmp" 2>/dev/null
   fi
 
-  # 触发应用永远不清理
-  cat "$TRIGGER_FILE" >> "$tmp" 2>/dev/null
-
   awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$tmp" | sort -u > "$EXCLUDES_CACHE"
   rm -f "$tmp"
   date +%s > "$EXCLUDES_STAMP"
 }
 
-# 计算本次会话要清理的目标集合
-build_targets() {
+# 触发模式的目标集合：全部其他应用或指定名单，排除自动排除项与所有触发应用
+build_trigger_targets() {
   ensure_config
   build_excludes
-  tmp="$TARGETS_CACHE.tmp"
-  : > "$tmp"
+  raw="$CACHE_DIR/.raw.$$"
+  skip="$CACHE_DIR/.skip.$$"
+  : > "$raw"
 
-  if [ "$(get_mode)" = "list" ]; then
-    cat "$TARGETS_FILE" >> "$tmp" 2>/dev/null
+  if [ "$(get_scope)" = "list" ]; then
+    cat "$TARGETS_FILE" >> "$raw" 2>/dev/null
   else
-    pm_user_apps >> "$tmp"
+    pm_user_apps >> "$raw"
   fi
+  cat "$EXCLUDES_CACHE" "$TRIGGER_FILE" 2>/dev/null | awk 'NF' | sort -u > "$skip"
+  awk 'NR==FNR { ex[$0]=1; next } !($0 in ex)' "$skip" "$raw" > "$TARGETS_CACHE.tmp"
+  awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$TARGETS_CACHE.tmp" | sort -u > "$TARGETS_CACHE"
+  rm -f "$raw" "$skip" "$TARGETS_CACHE.tmp"
+}
 
-  awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$tmp" | sort -u > "$TARGETS_CACHE.all"
-  awk 'NR==FNR { ex[$0]=1; next } !($0 in ex)' "$EXCLUDES_CACHE" "$TARGETS_CACHE.all" > "$TARGETS_CACHE"
-  rm -f "$tmp" "$TARGETS_CACHE.all"
+# 全局模式的目标集合：只使用指定名单，排除自动排除项
+build_global_targets() {
+  ensure_config
+  build_excludes
+  raw="$CACHE_DIR/.graw.$$"
+  cat "$TARGETS_FILE" >> "$raw" 2>/dev/null
+  awk 'NF && $0 ~ /^[A-Za-z0-9._]+$/' "$raw" | sort -u > "$raw.sorted"
+  awk 'NR==FNR { ex[$0]=1; next } !($0 in ex)' "$EXCLUDES_CACHE" "$raw.sorted" > "$GLOBAL_TARGETS_CACHE"
+  rm -f "$raw" "$raw.sorted"
 }
 
 is_screen_off() {
@@ -293,10 +359,10 @@ restore_pkg() {
 }
 
 # 备份一个包：任一目录失败则整体回滚，绝不删除没有备份的数据
-backup_pkg() {
-  local pkg="$1" kind has=0 ok=1
+backup_pkg() { # $1=包名 $2=moved 文件 $3=failed 文件
+  local pkg="$1" moved="$2" failed="$3" kind has=0 ok=1
   [ -n "$pkg" ] || return 0
-  grep -Fxq "$pkg" "$MOVED_FILE" 2>/dev/null && return 0
+  grep -Fxq "$pkg" "$moved" 2>/dev/null && return 0
   for kind in data media; do
     [ -e "$(app_path "$pkg" "$kind")" ] && has=1
   done
@@ -306,12 +372,12 @@ backup_pkg() {
   if [ "$ok" = "1" ]; then move_aside "$pkg" media || ok=0; fi
 
   if [ "$ok" = "1" ]; then
-    printf '%s\n' "$pkg" >> "$MOVED_FILE"
+    printf '%s\n' "$pkg" >> "$moved"
     return 0
   fi
 
   restore_pkg "$pkg"
-  printf '%s\n' "$pkg" >> "$FAILED_FILE"
+  printf '%s\n' "$pkg" >> "$failed"
   log_msg "跳过备份失败的包: $pkg"
   return 1
 }
@@ -324,13 +390,14 @@ clean_pkg() {
   done
 }
 
-# 清理目标应用在会话期间重建的目录（跳过触发应用与备份失败的应用）
-scan_clean() {
-  [ -s "$TARGETS_CACHE" ] || return 0
-  local base d kind present clean pkg trig
+# 清理目标应用在会话期间重建的目录（跳过指定应用与备份失败的应用）
+scan_clean() { # $1=目标文件 $2=failed 文件 $3=跳过包名
+  local targets="$1" failed="$2" skip="$3"
+  [ -s "$targets" ] || return 0
+  local base d kind present clean pkg
   base=$(sd_base)
-  present="$CACHE_DIR/present.tmp"
-  clean="$CACHE_DIR/clean.tmp"
+  present="$CACHE_DIR/.present.$$"
+  clean="$CACHE_DIR/.clean.$$"
   : > "$present"
   for kind in data media; do
     d="$base/Android/$kind"
@@ -338,22 +405,20 @@ scan_clean() {
     ls -1 "$d" 2>/dev/null >> "$present"
   done
   sort -u "$present" > "$present.sorted" 2>/dev/null
-  mv -f "$present.sorted" "$present" 2>/dev/null
-  awk 'NR==FNR { t[$0]=1; next } ($0 in t)' "$TARGETS_CACHE" "$present" > "$clean"
-  trig=$(get_session_trigger)
+  awk 'NR==FNR { t[$0]=1; next } ($0 in t)' "$targets" "$present.sorted" > "$clean"
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
-    [ "$pkg" = "$trig" ] && continue
-    grep -Fxq "$pkg" "$FAILED_FILE" 2>/dev/null && continue
+    [ -n "$skip" ] && [ "$pkg" = "$skip" ] && continue
+    [ -s "$failed" ] && grep -Fxq "$pkg" "$failed" 2>/dev/null && continue
     rm -rf "$base/Android/data/$pkg" "$base/Android/media/$pkg" 2>/dev/null
   done < "$clean"
-  rm -f "$present" "$clean"
+  rm -f "$present" "$present.sorted" "$clean"
 }
 
-# 会话内部还原（调用方已加锁）
+# 触发会话内部还原（调用方已加锁）
 _session_restore() {
   local pkg
-  scan_clean
+  scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$(get_session_trigger)"
   if [ -s "$MOVED_FILE" ]; then
     while IFS= read -r pkg; do
       [ -n "$pkg" ] && restore_pkg "$pkg"
@@ -362,7 +427,152 @@ _session_restore() {
   rm -f "$SESSION_TRIGGER_FILE" "$SESSION_STARTED_FILE" "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
 }
 
-# 开始一次会话：备份并清理目标集合
+# 全局会话内部还原（调用方已加锁）
+_global_restore() {
+  local pkg
+  build_global_targets 2>/dev/null
+  scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+  if [ -s "$GLOBAL_MOVED" ]; then
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] && restore_pkg "$pkg"
+    done < "$GLOBAL_MOVED"
+  fi
+  rm -f "$GLOBAL_ACTIVE" "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null
+}
+
+# 全局会话增量同步（调用方已加锁）
+_global_reconcile_locked() {
+  local pkg tmp
+  build_global_targets 2>/dev/null
+  [ -s "$GLOBAL_TARGETS_CACHE" ] || return 0
+
+  # 新增目标：尚未备份且未失败的，立即备份
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    grep -Fxq "$pkg" "$GLOBAL_MOVED" 2>/dev/null && continue
+    grep -Fxq "$pkg" "$GLOBAL_FAILED" 2>/dev/null && continue
+    backup_pkg "$pkg" "$GLOBAL_MOVED" "$GLOBAL_FAILED"
+  done < "$GLOBAL_TARGETS_CACHE"
+
+  # 移除目标：已备份的还原
+  if [ -s "$GLOBAL_MOVED" ]; then
+    tmp="$GLOBAL_MOVED.tmp"
+    : > "$tmp"
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] || continue
+      if grep -Fxq "$pkg" "$GLOBAL_TARGETS_CACHE" 2>/dev/null; then
+        printf '%s\n' "$pkg" >> "$tmp"
+      else
+        restore_pkg "$pkg"
+      fi
+    done < "$GLOBAL_MOVED"
+    mv -f "$tmp" "$GLOBAL_MOVED" 2>/dev/null
+  fi
+
+  # 已不在名单内的失败项直接移除
+  if [ -s "$GLOBAL_FAILED" ]; then
+    tmp="$GLOBAL_FAILED.tmp"
+    : > "$tmp"
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] || continue
+      grep -Fxq "$pkg" "$GLOBAL_TARGETS_CACHE" 2>/dev/null && printf '%s\n' "$pkg" >> "$tmp"
+    done < "$GLOBAL_FAILED"
+    mv -f "$tmp" "$GLOBAL_FAILED" 2>/dev/null
+  fi
+}
+
+# 开始或恢复全局会话
+global_begin() {
+  local pkg total moved failed
+  ensure_config
+  [ "$(get_mode)" = "global" ] || return 1
+  [ "$(get_enabled)" = "1" ] || return 1
+
+  lock_acquire
+  if session_active; then _session_restore; fi
+
+  if global_active; then
+    _global_reconcile_locked
+    moved=$(count_lines "$GLOBAL_MOVED")
+    failed=$(count_lines "$GLOBAL_FAILED")
+    lock_release
+    scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+    log_msg "全局同步: moved=$moved failed=$failed"
+    return 0
+  fi
+
+  build_global_targets
+  total=$(count_lines "$GLOBAL_TARGETS_CACHE")
+  if [ "$total" = "0" ]; then
+    lock_release
+    return 2
+  fi
+
+  rm -f "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null
+  : > "$GLOBAL_MOVED"
+  : > "$GLOBAL_FAILED"
+  printf '1\n' > "$GLOBAL_ACTIVE"
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    backup_pkg "$pkg" "$GLOBAL_MOVED" "$GLOBAL_FAILED"
+  done < "$GLOBAL_TARGETS_CACHE"
+  moved=$(count_lines "$GLOBAL_MOVED")
+  failed=$(count_lines "$GLOBAL_FAILED")
+  lock_release
+
+  scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+  log_msg "全局开始: targets=$total moved=$moved failed=$failed"
+  return 0
+}
+
+# 结束全局会话并还原
+global_end() {
+  ensure_config
+  global_active || { rm -f "$GLOBAL_MOVED" "$GLOBAL_FAILED" "$GLOBAL_RETRY" 2>/dev/null; return 0; }
+  lock_acquire
+  _global_restore
+  lock_release
+  log_msg "全局结束并还原"
+}
+
+# 全局模式下新增单个目标（立即备份）
+global_add_pkg() {
+  local pkg="$1"
+  ensure_config
+  is_global_enabled || return 1
+  global_active || return 1
+  is_target_config "$pkg" || return 1
+  lock_acquire
+  build_global_targets 2>/dev/null
+  if grep -Fxq "$pkg" "$GLOBAL_TARGETS_CACHE" 2>/dev/null; then
+    if ! grep -Fxq "$pkg" "$GLOBAL_MOVED" 2>/dev/null && ! grep -Fxq "$pkg" "$GLOBAL_FAILED" 2>/dev/null; then
+      backup_pkg "$pkg" "$GLOBAL_MOVED" "$GLOBAL_FAILED"
+    fi
+  fi
+  lock_release
+  scan_clean "$GLOBAL_TARGETS_CACHE" "$GLOBAL_FAILED" ""
+}
+
+# 全局模式下移除单个目标（立即还原）
+global_remove_pkg() {
+  local pkg="$1" tmp
+  ensure_config
+  lock_acquire
+  if [ -s "$GLOBAL_MOVED" ] && grep -Fxq "$pkg" "$GLOBAL_MOVED" 2>/dev/null; then
+    restore_pkg "$pkg"
+    tmp="$GLOBAL_MOVED.tmp"
+    awk -v p="$pkg" '$0 != p' "$GLOBAL_MOVED" > "$tmp" 2>/dev/null
+    mv -f "$tmp" "$GLOBAL_MOVED" 2>/dev/null
+  fi
+  if [ -s "$GLOBAL_FAILED" ]; then
+    tmp="$GLOBAL_FAILED.tmp"
+    awk -v p="$pkg" '$0 != p' "$GLOBAL_FAILED" > "$tmp" 2>/dev/null
+    mv -f "$tmp" "$GLOBAL_FAILED" 2>/dev/null
+  fi
+  lock_release
+}
+
+# 开始一次触发会话：备份并清理目标集合
 session_begin() {
   local trigger="$1" pkg total moved failed
   ensure_config
@@ -371,72 +581,109 @@ session_begin() {
 
   lock_acquire
   if session_active; then _session_restore; fi
-  rm -f "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
-  printf '%s\n' "$trigger" > "$SESSION_TRIGGER_FILE"
-  date +%s > "$SESSION_STARTED_FILE"
+  if global_active; then _global_restore; fi
 
-  build_targets
+  build_trigger_targets
   total=$(count_lines "$TARGETS_CACHE")
+  rm -f "$MOVED_FILE" "$FAILED_FILE" "$RETRY_STAMP" 2>/dev/null
+  : > "$MOVED_FILE"
+  : > "$FAILED_FILE"
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
     [ "$pkg" = "$trigger" ] && continue
-    backup_pkg "$pkg"
+    backup_pkg "$pkg" "$MOVED_FILE" "$FAILED_FILE"
   done < "$TARGETS_CACHE"
+
+  printf '%s\n' "$trigger" > "$SESSION_TRIGGER_FILE"
+  date +%s > "$SESSION_STARTED_FILE"
   moved=$(count_lines "$MOVED_FILE")
   failed=$(count_lines "$FAILED_FILE")
   lock_release
 
-  scan_clean
-  log_msg "会话开始: trigger=$trigger targets=$total moved=$moved failed=$failed"
+  scan_clean "$TARGETS_CACHE" "$FAILED_FILE" "$trigger"
+  log_msg "触发会话开始: trigger=$trigger targets=$total moved=$moved failed=$failed"
   return 0
 }
 
-# 结束会话：清理残留并还原全部备份
+# 结束触发会话：清理残留并还原全部备份
 session_end() {
   session_active || return 0
   lock_acquire
   _session_restore
   lock_release
-  log_msg "会话结束并还原"
+  log_msg "触发会话结束并还原"
 }
 
 # 重试备份失败的包（60 秒退避）
-retry_failed() {
-  local pkg tmp now last snapshot
-  [ -s "$FAILED_FILE" ] || return 0
+retry_failed() { # $1=moved 文件 $2=failed 文件 $3=stamp 文件
+  local moved="$1" failed="$2" stamp="$3" pkg tmp now last snapshot
+  [ -s "$failed" ] || return 0
   now=$(date +%s)
-  last=$(cat "$RETRY_STAMP" 2>/dev/null || echo 0)
+  last=$(cat "$stamp" 2>/dev/null || echo 0)
   [ $((now - last)) -lt 60 ] && return 0
-  date +%s > "$RETRY_STAMP"
+  date +%s > "$stamp"
 
-  snapshot="$FAILED_FILE.snapshot"
-  tmp="$FAILED_FILE.tmp"
-  cp "$FAILED_FILE" "$snapshot" 2>/dev/null
+  snapshot="$failed.snapshot"
+  tmp="$failed.tmp"
+  cp "$failed" "$snapshot" 2>/dev/null
   : > "$tmp"
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
-    if backup_pkg "$pkg"; then
-      :
-    else
+    if ! backup_pkg "$pkg" "$moved" "$failed"; then
       printf '%s\n' "$pkg" >> "$tmp"
     fi
   done < "$snapshot"
-  sort -u "$tmp" | awk 'NF' > "$FAILED_FILE.new"
-  mv -f "$FAILED_FILE.new" "$FAILED_FILE" 2>/dev/null
+  sort -u "$tmp" | awk 'NF' > "$failed.new"
+  mv -f "$failed.new" "$failed" 2>/dev/null
   rm -f "$tmp" "$snapshot"
+}
+
+# 开机保持全局会话：确认备份仍在，并把备份目录同步进 moved
+_global_adopt_locked() {
+  local d pkg tmp has=0
+  build_global_targets 2>/dev/null
+  for d in "$BACKUP_DIR"/*; do
+    [ -d "$d" ] && has=1
+  done
+  [ "$has" = "1" ] || return 0
+
+  printf '1\n' > "$GLOBAL_ACTIVE"
+  tmp="$GLOBAL_MOVED.tmp"
+  : > "$tmp"
+  for d in "$BACKUP_DIR"/*; do
+    [ -d "$d" ] || continue
+    pkg=$(basename "$d")
+    if [ -s "$GLOBAL_TARGETS_CACHE" ] && grep -Fxq "$pkg" "$GLOBAL_TARGETS_CACHE" 2>/dev/null; then
+      printf '%s\n' "$pkg" >> "$tmp"
+    else
+      restore_pkg "$pkg"
+    fi
+  done
+  mv -f "$tmp" "$GLOBAL_MOVED" 2>/dev/null
+  [ -f "$GLOBAL_FAILED" ] || : > "$GLOBAL_FAILED"
 }
 
 # 还原所有遗留备份（开机 / 卸载 / 手动）
 recover_all() {
-  local d pkg
+  local force="${1:-}" d pkg
   ensure_config
   lock_acquire
+
+  # 开机时全局模式仍开启：保持数据被清理的状态，不还原
+  if [ "$force" != "force" ] && [ "$(get_mode)" = "global" ] && [ "$(get_enabled)" = "1" ]; then
+    _global_adopt_locked
+    lock_release
+    log_msg "开机保持全局会话"
+    return 0
+  fi
+
   if session_active; then _session_restore; fi
+  if global_active; then _global_restore; fi
   for d in "$BACKUP_DIR"/*; do
-    [ -e "$d" ] || continue
+    [ -d "$d" ] || continue
     pkg=$(basename "$d")
     restore_pkg "$pkg"
   done
-  rm -f "$STATE_DIR/active" "$SESSION_TRIGGER_FILE" "$SESSION_STARTED_FILE" "$MOVED_FILE" "$FAILED_FILE" 2>/dev/null
+  rm -f "$STATE_DIR/active" 2>/dev/null
   lock_release
 }

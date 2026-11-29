@@ -1,122 +1,203 @@
 #!/system/bin/sh
-# WebUI 调用的命令行接口（v1.1.0）
+# WebUI / 守护进程调用的接口
 
-MODDIR="${MODDIR:-/data/adb/modules/app_data_guard}"
-. "$MODDIR/scripts/common.sh"
-
+MODDIR="${0%/*}"
+[ -d "$MODDIR" ] || MODDIR=/data/adb/modules/app_data_guard
+export MODDIR
 export PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/sbin:/system/bin:/system/xbin:$PATH
 
+. "$MODDIR/scripts/common.sh"
 ensure_config
 
+err() { echo "ERR: $*"; exit 1; }
+
+moved_file() {
+  if global_active; then echo "$GLOBAL_MOVED"; else echo "$MOVED_FILE"; fi
+}
+
+failed_file() {
+  if global_active; then echo "$GLOBAL_FAILED"; else echo "$FAILED_FILE"; fi
+}
+
 cmd="$1"
-[ $# -gt 0 ] && shift
+[ -n "$cmd" ] || err "缺少命令"
+shift 2>/dev/null
 
 case "$cmd" in
   list)
-    active=$(get_session_trigger)
-    mode=$(get_mode)
-    pm_user_apps > "$CACHE_DIR/pkglist.tmp"
-    if [ ! -s "$CACHE_DIR/pkglist.tmp" ]; then
-      echo "ERR:读取应用列表失败（pm 返回为空）"
-      exit 0
-    fi
-    if [ -s "$CACHE_DIR/labels.tsv" ]; then
-      awk -F'\t' 'NR==FNR { l[$1]=$2; next } { p=$1; if (p in l) print p "\t" l[p]; else print p "\t" p }' \
-        "$CACHE_DIR/labels.tsv" "$CACHE_DIR/pkglist.tmp" > "$CACHE_DIR/joined.tmp" 2>/dev/null
+    labels="$CACHE_DIR/labels.tsv"
+    pkgfile="$CACHE_DIR/.pkglist.$$"
+    pm_user_apps > "$pkgfile"
+    if [ -s "$labels" ]; then
+      awk -F'\t' 'NR==FNR { l[$1]=$2; next } NF { p=$1; print p "\t" (p in l ? l[p] : p) }' \
+        "$labels" "$pkgfile" > "$pkgfile.lab"
     else
-      awk '{ print $0 "\t" $0 }' "$CACHE_DIR/pkglist.tmp" > "$CACHE_DIR/joined.tmp" 2>/dev/null
+      awk 'NF { print $0 "\t" $0 }' "$pkgfile" > "$pkgfile.lab"
     fi
-    while IFS='	' read -r p label; do
-      [ -n "$p" ] || continue
-      [ -n "$label" ] || label="$p"
-      trg=0; is_trigger "$p" && trg=1
-      tgt=0
-      if [ "$mode" = "list" ] && [ -f "$TARGETS_FILE" ]; then
-        grep -Fxq "$p" "$TARGETS_FILE" 2>/dev/null && tgt=1
-      fi
-      act=0; [ "$p" = "$active" ] && act=1
-      printf '%s\t%s\t%s\t%s\t%s\n' "$p" "$label" "$trg" "$tgt" "$act"
-    done < "$CACHE_DIR/joined.tmp"
-    ;;
 
-  settrigger)
-    pkg="$1"; on="$2"
-    is_valid_pkg "$pkg" || { echo "ERR bad package"; exit 1; }
-    if [ "$on" = "1" ]; then
-      grep -Fxq "$pkg" "$TRIGGER_FILE" 2>/dev/null || printf '%s\n' "$pkg" >> "$TRIGGER_FILE"
-    else
-      grep -Fvx "$pkg" "$TRIGGER_FILE" > "$TRIGGER_FILE.tmp" 2>/dev/null
-      mv -f "$TRIGGER_FILE.tmp" "$TRIGGER_FILE" 2>/dev/null
-    fi
-    rm -f "$EXCLUDES_CACHE" "$EXCLUDES_STAMP" 2>/dev/null
-    if session_active; then session_end; fi
-    echo "OK"
-    ;;
-
-  settarget)
-    pkg="$1"; on="$2"
-    is_valid_pkg "$pkg" || { echo "ERR bad package"; exit 1; }
-    if [ "$on" = "1" ]; then
-      grep -Fxq "$pkg" "$TARGETS_FILE" 2>/dev/null || printf '%s\n' "$pkg" >> "$TARGETS_FILE"
-    else
-      grep -Fvx "$pkg" "$TARGETS_FILE" > "$TARGETS_FILE.tmp" 2>/dev/null
-      mv -f "$TARGETS_FILE.tmp" "$TARGETS_FILE" 2>/dev/null
-    fi
-    echo "OK"
-    ;;
-
-  settargets)
-    what="$1"
-    case "$what" in
-      all)
-        pm_user_apps | while IFS= read -r p; do
-          is_trigger "$p" || printf '%s\n' "$p"
-        done | sort -u > "$TARGETS_FILE"
-        ;;
-      none)
-        : > "$TARGETS_FILE"
-        ;;
-      *) echo "ERR bad arg"; exit 1 ;;
-    esac
-    echo "OK"
-    ;;
-
-  setmode)
-    m="$1"
-    case "$m" in global|list) ;; *) echo "ERR bad mode"; exit 1 ;; esac
-    printf '%s\n' "$m" > "$MODE_FILE"
-    if session_active; then session_end; fi
-    echo "OK"
-    ;;
-
-  restoreall|recover_boot)
-    session_end
-    recover_all
-    echo "OK"
+    mfile=$(moved_file)
+    while IFS='	' read -r pkg label; do
+      [ -n "$pkg" ] || continue
+      is_trigger "$pkg" && trig=1 || trig=0
+      is_target_config "$pkg" && tgt=1 || tgt=0
+      act=0
+      if [ -s "$mfile" ] && grep -Fxq "$pkg" "$mfile" 2>/dev/null; then act=1; fi
+      printf '%s\t%s\t%s\t%s\t%s\n' "$pkg" "$label" "$trig" "$tgt" "$act"
+    done < "$pkgfile.lab"
+    rm -f "$pkgfile" "$pkgfile.lab"
     ;;
 
   status)
     pid=$(cat "$PID_FILE" 2>/dev/null)
     alive=0
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=1
-    st=$(get_session_trigger)
-    if [ -n "$st" ]; then
-      phase=session
-    elif [ "$(count_lines "$TRIGGER_FILE")" -eq 0 ]; then
-      phase=notrigger
+    ga=0; global_active && ga=1
+    phase=idle
+    if [ "$(get_mode)" = "global" ]; then
+      if [ "$(get_enabled)" = "1" ]; then
+        [ "$ga" = "1" ] && phase=global || phase=starting
+      else
+        phase=off
+      fi
     else
-      phase=idle
+      session_active && phase=trigger
     fi
-    echo "daemon=$alive"
-    echo "pid=$pid"
-    echo "foreground=$(cat "$FG_FILE" 2>/dev/null)"
-    echo "session_trigger=$st"
-    echo "moved=$(count_lines "$MOVED_FILE")"
-    echo "failed=$(count_lines "$FAILED_FILE")"
-    echo "phase=$phase"
-    echo "mode=$(get_mode)"
-    echo "triggers=$(count_lines "$TRIGGER_FILE")"
-    echo "targets=$(count_lines "$TARGETS_CACHE")"
+    mfile=$(moved_file)
+    ffile=$(failed_file)
+    printf 'daemon=%s\n' "$alive"
+    printf 'pid=%s\n' "$pid"
+    printf 'foreground=%s\n' "$(cat "$FG_FILE" 2>/dev/null)"
+    printf 'mode=%s\n' "$(get_mode)"
+    printf 'scope=%s\n' "$(get_scope)"
+    printf 'enabled=%s\n' "$(get_enabled)"
+    printf 'global_active=%s\n' "$ga"
+    printf 'session_trigger=%s\n' "$(get_session_trigger)"
+    printf 'moved=%s\n' "$(count_lines "$mfile")"
+    printf 'failed=%s\n' "$(count_lines "$ffile")"
+    printf 'phase=%s\n' "$phase"
+    printf 'triggers=%s\n' "$(count_lines "$TRIGGER_FILE")"
+    printf 'targets=%s\n' "$(count_lines "$TARGETS_FILE")"
+    ;;
+
+  settrigger)
+    pkg="$1"; on="$2"
+    is_valid_pkg "$pkg" || err "包名无效"
+    if [ "$on" = "1" ]; then
+      grep -Fxq "$pkg" "$TRIGGER_FILE" 2>/dev/null || printf '%s\n' "$pkg" >> "$TRIGGER_FILE"
+    else
+      awk -v p="$pkg" '$0 != p' "$TRIGGER_FILE" > "$TRIGGER_FILE.tmp" 2>/dev/null
+      mv -f "$TRIGGER_FILE.tmp" "$TRIGGER_FILE" 2>/dev/null
+    fi
+    sort -u "$TRIGGER_FILE" | awk 'NF' > "$TRIGGER_FILE.new" 2>/dev/null
+    mv -f "$TRIGGER_FILE.new" "$TRIGGER_FILE" 2>/dev/null
+    if session_active; then session_end; fi
+    echo OK
+    ;;
+
+  settarget)
+    pkg="$1"; on="$2"
+    is_valid_pkg "$pkg" || err "包名无效"
+    if [ "$on" = "1" ]; then
+      grep -Fxq "$pkg" "$TARGETS_FILE" 2>/dev/null || printf '%s\n' "$pkg" >> "$TARGETS_FILE"
+    else
+      awk -v p="$pkg" '$0 != p' "$TARGETS_FILE" > "$TARGETS_FILE.tmp" 2>/dev/null
+      mv -f "$TARGETS_FILE.tmp" "$TARGETS_FILE" 2>/dev/null
+    fi
+    sort -u "$TARGETS_FILE" | awk 'NF' > "$TARGETS_FILE.new" 2>/dev/null
+    mv -f "$TARGETS_FILE.new" "$TARGETS_FILE" 2>/dev/null
+
+    if [ "$(get_mode)" = "global" ] && [ "$(get_enabled)" = "1" ] && global_active; then
+      if [ "$on" = "1" ]; then global_add_pkg "$pkg"; else global_remove_pkg "$pkg"; fi
+    fi
+    if session_active && [ "$(get_scope)" = "list" ]; then session_end; fi
+    echo OK
+    ;;
+
+  settargets)
+    which="$1"
+    case "$which" in
+      all)
+        pm_user_apps > "$TARGETS_FILE.tmp" 2>/dev/null
+        ;;
+      none)
+        : > "$TARGETS_FILE.tmp"
+        ;;
+      *)
+        err "参数应为 all 或 none"
+        ;;
+    esac
+    sort -u "$TARGETS_FILE.tmp" | awk 'NF' > "$TARGETS_FILE"
+    rm -f "$TARGETS_FILE.tmp"
+
+    if [ "$(get_mode)" = "global" ]; then
+      if [ "$(get_enabled)" = "1" ]; then
+        if [ "$which" = "none" ]; then
+          set_enabled 0
+          global_end
+        else
+          global_begin
+        fi
+      fi
+    elif session_active && [ "$(get_scope)" = "list" ]; then
+      session_end
+    fi
+    echo OK
+    ;;
+
+  setmode)
+    m="$1"
+    case "$m" in trigger|global) ;; *) err "模式无效" ;; esac
+    if [ "$m" = "$(get_mode)" ]; then echo OK; exit 0; fi
+    if [ "$m" = "global" ]; then
+      if session_active; then session_end; fi
+      printf 'global\n' > "$MODE_FILE"
+      if [ "$(get_enabled)" = "1" ]; then global_begin; fi
+    else
+      if global_active; then global_end; fi
+      set_enabled 0
+      printf 'trigger\n' > "$MODE_FILE"
+    fi
+    echo OK
+    ;;
+
+  setscope)
+    s="$1"
+    case "$s" in all|list) ;; *) err "范围无效" ;; esac
+    printf '%s\n' "$s" > "$SCOPE_FILE"
+    if session_active; then session_end; fi
+    echo OK
+    ;;
+
+  setenabled)
+    v="$1"
+    [ "$v" = "1" ] || [ "$v" = "0" ] || err "参数应为 0 或 1"
+    [ "$(get_mode)" = "global" ] || err "请先切换到全局模式"
+    if [ "$v" = "1" ]; then
+      build_global_targets
+      if [ ! -s "$GLOBAL_TARGETS_CACHE" ]; then
+        err "名单为空"
+      fi
+      set_enabled 1
+      global_begin
+      rc=$?
+      if [ "$rc" = "2" ]; then
+        set_enabled 0
+        err "名单为空"
+      fi
+      echo OK
+    else
+      set_enabled 0
+      global_end
+      echo OK
+    fi
+    ;;
+
+  restoreall)
+    set_enabled 0
+    if global_active; then global_end; fi
+    if session_active; then session_end; fi
+    recover_all force
+    echo OK
     ;;
 
   excludes)
@@ -125,16 +206,12 @@ case "$cmd" in
     ;;
 
   icon)
-    n=0
     for p in "$@"; do
-      n=$((n + 1))
-      [ "$n" -le 6 ] || break
       is_valid_pkg "$p" || continue
       f="$ICON_DIR/$p.png"
       [ -s "$f" ] || continue
       b64=$(base64 "$f" 2>/dev/null | tr -d '\n\r')
-      [ -n "$b64" ] || continue
-      printf '%s\t%s\n' "$p" "$b64"
+      [ -n "$b64" ] && printf '%s\t%s\n' "$p" "$b64"
     done
     ;;
 
@@ -143,43 +220,51 @@ case "$cmd" in
       sh "$MODDIR/scripts/appinfo.sh" labels >/dev/null 2>&1
       sh "$MODDIR/scripts/appinfo.sh" icons >/dev/null 2>&1
     fi
-    echo "OK"
+    echo OK
     ;;
 
   diag)
     echo "module_dir=$MODDIR"
+    echo "version=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2)"
     echo "uid=$(id -u 2>/dev/null)"
-    echo "pm_path=$(command -v pm 2>/dev/null || echo missing)"
-    echo "cmd_path=$(command -v cmd 2>/dev/null || echo missing)"
-    echo "pm_user_apps=$(pm_user_apps | wc -l | tr -d ' ')"
-    echo "storage_base=$(sd_base)"
-    echo "data_dir_exists=$([ -d "$(sd_base)/Android/data" ] && echo yes || echo no)"
-    echo "mode=$(get_mode)"
-    echo "triggers=$(count_lines "$TRIGGER_FILE")"
-    echo "targets_file=$(count_lines "$TARGETS_FILE")"
-    echo "excludes=$(count_lines "$EXCLUDES_CACHE")"
-    echo "session=$(get_session_trigger)"
-    echo "moved=$(count_lines "$MOVED_FILE")"
-    echo "failed=$(count_lines "$FAILED_FILE")"
+    echo "bridge=shell"
+    echo "page=$(date '+%m-%d %H:%M:%S')"
+    echo "mode=$(get_mode) scope=$(get_scope) enabled=$(get_enabled) global_active=$(global_active && echo 1 || echo 0)"
+    echo "triggers=$(count_lines "$TRIGGER_FILE") targets=$(count_lines "$TARGETS_FILE")"
+    echo "session_trigger=$(get_session_trigger)"
+    echo "moved=$(count_lines "$(moved_file)") failed=$(count_lines "$(failed_file)")"
     echo "backup_dirs=$(ls -1 "$BACKUP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
-    echo "icons=$(ls -1 "$ICON_DIR" 2>/dev/null | wc -l | tr -d ' ')"
-    echo "dex=$([ -f "$MODDIR/bin/appinfo.dex" ] && echo yes || echo no)"
-    echo "screen_off=$(is_screen_off && echo yes || echo no)"
-    pid=$(cat "$PID_FILE" 2>/dev/null)
-    alive=0
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=1
-    echo "daemon_pid=$pid alive=$alive"
-    echo "--- daemon.log"
-    tail -n 15 "$LOG_FILE" 2>/dev/null
-    echo "--- service.log"
-    tail -n 20 "$LOG_DIR/service.log" 2>/dev/null
+    echo "dex_bytes=$(wc -c < "$MODDIR/bin/appinfo.dex" 2>/dev/null | tr -d ' ')"
+    echo "labels_lines=$(wc -l < "$CACHE_DIR/labels.tsv" 2>/dev/null | tr -d ' ')"
+    echo "icons=$(ls -1 "$ICON_DIR" 2>/dev/null | grep -c '\.png$')"
+    echo "icons_stamp=$(cat "$ICONS_STAMP" 2>/dev/null)"
+    echo "appinfo_log:"
+    tail -n 4 "$LOG_DIR/appinfo.log" 2>/dev/null
+    echo "selftest:"
+    st="$CACHE_DIR/.selftest.$$"
+    CLASSPATH="$MODDIR/bin/appinfo.dex" timeout 15 app_process \
+      -Djava.class.path="$MODDIR/bin/appinfo.dex" /system/bin AppInfoDumper labels \
+      > "$st.out" 2> "$st.err"
+    echo "rc=$?"
+    echo "out_lines=$(wc -l < "$st.out" 2>/dev/null | tr -d ' ')"
+    echo "out_head=$(head -n 1 "$st.out" 2>/dev/null | tr '\t' ' ')"
+    echo "err_head=$(head -c 240 "$st.err" 2>/dev/null | tr '\n' ' ')"
+    rm -f "$st.out" "$st.err"
+    echo "daemon_log:"
+    tail -n 4 "$LOG_FILE" 2>/dev/null
     ;;
 
-  log)
-    tail -n 80 "$LOG_FILE" 2>/dev/null
+  recover_boot)
+    recover_all
+    echo OK
+    ;;
+
+  recover_force)
+    recover_all force
+    echo OK
     ;;
 
   *)
-    echo "usage: api.sh {list|settrigger|settarget|settargets|setmode|restoreall|status|excludes|icon|refresh|diag|log}"
+    err "未知命令: $cmd"
     ;;
 esac

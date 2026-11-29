@@ -1,73 +1,81 @@
 (function () {
   'use strict';
 
-  var BASES = ['/data/adb/modules/app_data_guard', '/data/adb/modules_update/app_data_guard'];
+  var BASES = [
+    '/data/adb/modules/app_data_guard',
+    '/data/adb/modules_update/app_data_guard'
+  ];
+
   var BASE = null;
   var apps = [];
   var excludes = [];
   var st = {};
-  var mode = 'global';
+  var mode = 'trigger';
+  var scope = 'all';
+  var enabled = false;
+  var globalActive = false;
   var tab = 'status';
+
   var busy = {};
   var iconCache = {};
   var iconLoading = {};
   var iconTries = {};
-  var iconTimers = {};
-  var pollTimer = null;
+  var iconFailed = {};
+
   var cbCounter = 0;
+  var pollTimer = null;
+  var polling = false;
+  var pendingGlobal = null;
+  var pollFail = 0;
 
   function $(id) { return document.getElementById(id); }
-
-  function $$(sel, root) {
-    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
-  }
+  function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
 
   function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
 
-  function hueOf(str) {
+  function hueOf(s) {
     var h = 0;
-    for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 360;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
   }
 
-  function initial(label) {
-    var s = String(label || '?').replace(/^\s+/, '');
-    return (s.charAt(0) || '?').toUpperCase();
+  function initial(name) {
+    var s = String(name || '?').trim();
+    return s ? s.charAt(0).toUpperCase() : '?';
   }
 
   function findApp(pkg) {
-    for (var i = 0; i < apps.length; i++) {
-      if (apps[i].pkg === pkg) return apps[i];
-    }
+    for (var i = 0; i < apps.length; i++) if (apps[i].pkg === pkg) return apps[i];
     return null;
   }
 
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2400);
+  }
+
   function bridge() {
-    return window.ksu || window.finasu || window.apatch || window.mgr || window.kernelsu || null;
+    if (window.ksu) return window.ksu;
+    if (window.apatch) return window.apatch;
+    if (window.mgr) return window.mgr;
+    return null;
   }
 
   function bridgeName() {
     if (window.ksu) return 'ksu';
-    if (window.finasu) return 'finasu';
     if (window.apatch) return 'apatch';
     if (window.mgr) return 'mgr';
-    if (window.kernelsu) return 'kernelsu';
     return 'none';
   }
 
-  function outText(r) {
-    if (r === null || r === undefined) return '';
-    if (typeof r === 'string') return r;
-    if (typeof r.stdout === 'string') return r.stdout;
-    return String(r);
-  }
-
-  // KernelSU / FinaSU / APatch 的原生 exec 是回调式：
-  // exec(command, optionsJson, callbackName)，回调参数为 (errno, stdout, stderr)
   function sh(cmd, timeoutMs) {
     var b = bridge();
     if (!b || typeof b.exec !== 'function') {
@@ -84,53 +92,45 @@
         }
       }, timeoutMs || 20000);
 
-      function done(r) {
+      window[name] = function (errno, stdout, stderr) {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
         try { delete window[name]; } catch (e) {}
-        resolve(outText(r));
-      }
-
-      function fail(e) {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        try { delete window[name]; } catch (e2) {}
-        reject(e);
-      }
-
-      window[name] = function (errno, stdout, stderr) {
-        if (errno === 0 || errno === undefined || errno === null) {
-          done(stdout);
-        } else if (stdout) {
-          done(stdout);
-        } else {
-          fail(new Error('命令失败 (errno=' + errno + ')' + (stderr ? '：' + stderr : '')));
-        }
+        stdout = stdout == null ? '' : String(stdout);
+        stderr = stderr == null ? '' : String(stderr);
+        if (stderr && !stdout) reject(new Error(stderr.trim()));
+        else resolve(stdout);
       };
 
-      var ret;
       try {
-        ret = b.exec(cmd, JSON.stringify({ cwd: '/' }), name);
-      } catch (err) {
-        try {
-          var p = b.exec(cmd, { cwd: '/' });
-          if (p && typeof p.then === 'function') {
-            p.then(done, fail);
-          } else {
-            done(p);
-          }
-        } catch (err2) {
-          fail(err2);
+        var ret = b.exec(cmd, JSON.stringify({ cwd: '/' }), name);
+        if (ret && typeof ret.then === 'function') {
+          ret.then(function (r) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            try { delete window[name]; } catch (e) {}
+            if (r && typeof r === 'object') {
+              resolve(String(r.stdout == null ? '' : r.stdout));
+            } else {
+              resolve(String(r == null ? '' : r));
+            }
+          }, function (e) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            try { delete window[name]; } catch (e2) {}
+            reject(e);
+          });
         }
-        return;
-      }
-
-      if (ret && typeof ret.then === 'function') {
-        ret.then(done, fail);
-      } else if (ret !== undefined && ret !== null) {
-        done(ret);
+      } catch (e) {
+        if (!finished) {
+          finished = true;
+          clearTimeout(timer);
+          try { delete window[name]; } catch (e2) {}
+          reject(e);
+        }
       }
     });
   }
@@ -141,233 +141,320 @@
   }
 
   function resolveBase() {
-    var i = 0;
-    function next() {
-      if (i >= BASES.length) return Promise.resolve(null);
-      var b = BASES[i++];
-      return sh('test -f ' + b + '/scripts/api.sh && echo OK')
-        .then(function (out) { return out.trim() === 'OK' ? b : next(); })
-        .catch(function () { return next(); });
-    }
-    return next();
+    return BASES.reduce(function (p, b) {
+      return p.then(function (found) {
+        if (found) return found;
+        return sh('test -f ' + b + '/scripts/api.sh && echo OK').then(function (out) {
+          return String(out).indexOf('OK') >= 0 ? b : null;
+        }).catch(function () { return null; });
+      });
+    }, Promise.resolve(null));
   }
 
-  function toast(msg, isErr) {
-    var t = $('toast');
-    t.textContent = msg;
-    t.className = 'toast show' + (isErr ? ' err' : '');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(function () { t.className = 'toast'; }, 2400);
+  function lines(out) {
+    return String(out || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
   }
 
-  function parseKV(text) {
+  function parseList(out) {
+    var list = [];
+    String(out || '').split('\n').forEach(function (line) {
+      if (!line) return;
+      var p = line.split('\t');
+      if (p.length < 2) return;
+      list.push({
+        pkg: p[0],
+        label: p[1] || p[0],
+        trigger: p[2] === '1',
+        target: p[3] === '1',
+        active: p[4] === '1'
+      });
+    });
+    list.sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'zh'); });
+    return list;
+  }
+
+  function parseStatus(out) {
     var o = {};
-    String(text || '').split('\n').forEach(function (line) {
+    String(out || '').split('\n').forEach(function (line) {
       var i = line.indexOf('=');
-      if (i > 0) o[line.slice(0, i)] = line.slice(i + 1);
+      if (i > 0) o[line.slice(0, i).trim()] = line.slice(i + 1).trim();
     });
     return o;
   }
 
-  function parseList(text) {
-    return String(text || '').split('\n').filter(function (l) { return l.trim(); }).map(function (line) {
-      var p = line.split('\t');
-      return {
-        pkg: p[0] || '',
-        label: p[1] || p[0] || '',
-        trigger: p[2] === '1',
-        target: p[3] === '1',
-        active: p[4] === '1'
-      };
-    }).filter(function (a) { return a.pkg; });
-  }
-
-  function matchQuery(a, q) {
-    return !q || a.label.toLowerCase().indexOf(q) >= 0 || a.pkg.toLowerCase().indexOf(q) >= 0;
-  }
-
-  /* ---------------- 状态 ---------------- */
-
-  function renderStatus() {
-    var running = st.daemon === '1';
-    $('dot').className = 'dot ' + (running ? 'ok' : 'bad');
-    $('hero-title').textContent = running ? '守护进程运行中' : '守护进程未运行';
-    $('hero-mode').textContent = st.mode === 'list' ? '指定范围' : '全局范围';
-
-    var trig = st.session_trigger || '';
-    var phase = st.phase || 'idle';
-    var app = findApp(trig);
-
-    if (!running) {
-      $('hero-session').textContent = '未生效';
-      $('hero-sub').textContent = '请重启手机后重试';
-    } else if (phase === 'session' && trig) {
-      $('hero-session').textContent = app ? app.label : trig;
-      $('hero-sub').textContent = '正在清理其他应用 · 已处理 ' + (st.moved || 0) + ' 个' +
-        (Number(st.failed) > 0 ? ' · ' + st.failed + ' 个失败' : '');
-    } else if (phase === 'notrigger') {
-      $('hero-session').textContent = '未触发';
-      $('hero-sub').textContent = '先到「触发」选择应用';
-    } else {
-      $('hero-session').textContent = '待触发';
-      $('hero-sub').textContent = '进入触发应用后自动清理';
-    }
-
-    $('m-moved').textContent = st.moved || '0';
-    $('m-failed').textContent = st.failed || '0';
-    $('m-triggers').textContent = st.triggers || '0';
-    $('m-fg').textContent = st.foreground || '-';
-
-    var heroApp = $('hero-app');
-    if (trig) {
-      heroApp.classList.remove('hidden');
-      $('hero-name').textContent = app ? app.label : trig;
-      $('hero-pkg').textContent = trig;
-      $('hero-letter').textContent = initial(app ? app.label : trig);
-      $('hero-icon').style.setProperty('--h', hueOf(trig));
-      $('hero-img').setAttribute('data-pkg', trig);
-      if (iconCache[trig]) {
-        applyIcon(trig);
-      } else {
-        loadIcons([trig]);
+  // 用 KSU/FinaSU 的 pm API 补全应用名，dex 不可用时也能显示名字
+  function enrichLabels() {
+    if (!window.ksu) return;
+    var fn = null;
+    var thisArg = null;
+    try {
+      if (ksu.pm && typeof ksu.pm.getPackagesInfo === 'function') {
+        fn = ksu.pm.getPackagesInfo;
+        thisArg = ksu.pm;
+      } else if (typeof ksu.getPackagesInfo === 'function') {
+        fn = ksu.getPackagesInfo;
+        thisArg = ksu;
       }
-    } else {
-      heroApp.classList.add('hidden');
-      $('hero-img').removeAttribute('src');
-      $('hero-icon').classList.remove('has-icon');
-    }
+    } catch (e) { return; }
+    if (!fn) return;
 
-    $('setup-tip').classList.toggle('hidden', Number(st.triggers || 0) > 0);
-    $('daemon-tip').classList.toggle('hidden', running);
+    var list;
+    try {
+      list = fn.call(thisArg, apps.map(function (a) { return a.pkg; }));
+      if (typeof list === 'string') list = JSON.parse(list);
+    } catch (e) { return; }
+    if (!list || !list.length) return;
+
+    var map = {};
+    list.forEach(function (x) {
+      if (x && x.packageName && x.appLabel) map[x.packageName] = String(x.appLabel);
+    });
+    apps.forEach(function (a) {
+      if (map[a.pkg]) a.label = map[a.pkg];
+    });
   }
 
-  /* ---------------- 列表 ---------------- */
+  function matches(a, q) {
+    if (!q) return true;
+    return String(a.label).toLowerCase().indexOf(q) >= 0 ||
+      String(a.pkg).toLowerCase().indexOf(q) >= 0;
+  }
 
   function rowHtml(a, kind) {
     var checked = kind === 'trigger' ? a.trigger : a.target;
-    var disabled = kind === 'target' && a.trigger;
-    var suffix = disabled ? ' · 触发应用' : (a.active ? ' · 会话中' : '');
+    var disabled = kind === 'target' && mode === 'trigger' && a.trigger;
+    var badge = '';
+    if (disabled) badge = ' · 触发应用';
+    else if (a.active) badge = ' · 已清理';
+
     return '<div class="app-row' + (checked ? ' on' : '') + (disabled ? ' disabled' : '') +
       '" data-pkg="' + esc(a.pkg) + '" data-kind="' + kind + '">' +
       '<div class="app-icon" style="--h:' + hueOf(a.pkg) + '">' +
-        '<span class="letter">' + esc(initial(a.label)) + '</span>' +
-        '<img data-icon data-pkg="' + esc(a.pkg) + '" alt="">' +
+      '<span class="letter">' + esc(initial(a.label)) + '</span>' +
+      '<img data-icon data-pkg="' + esc(a.pkg) + '" alt="">' +
       '</div>' +
-      '<div class="app-meta">' +
-        '<div class="app-name">' + esc(a.label) + '</div>' +
-        '<div class="app-pkg">' + esc(a.pkg + suffix) + '</div>' +
-      '</div>' +
+      '<div class="app-meta"><div class="app-name">' + esc(a.label) + '</div>' +
+      '<div class="app-pkg">' + esc(a.pkg) + badge + '</div></div>' +
       '<span class="check' + (checked ? ' on' : '') + '"></span>' +
-    '</div>';
+      '</div>';
+  }
+
+  function emptyHtml(text) {
+    return '<div class="empty">' + esc(text) + '</div>';
   }
 
   function renderTriggerList() {
     var q = ($('search-trigger').value || '').trim().toLowerCase();
-    var shown = apps.filter(function (a) { return matchQuery(a, q); });
-    shown.sort(function (a, b) {
+    var list = apps.filter(function (a) { return matches(a, q); });
+    list.sort(function (a, b) {
       if (a.trigger !== b.trigger) return a.trigger ? -1 : 1;
-      return a.label.localeCompare(b.label, 'zh-Hans-CN');
+      return String(a.label).localeCompare(String(b.label), 'zh');
     });
-    var list = $('list-trigger');
-    list.innerHTML = shown.length
-      ? shown.map(function (a) { return rowHtml(a, 'trigger'); }).join('')
-      : '<div class="empty">' + (q ? '没有匹配的应用' : '没有找到用户应用') + '</div>';
+    var el = $('list-trigger');
+    el.innerHTML = list.length ? list.map(function (a) { return rowHtml(a, 'trigger'); }).join('') : emptyHtml(apps.length ? '没有匹配的应用' : '未读取到用户应用');
     $('trigger-count').textContent = '已选 ' + apps.filter(function (a) { return a.trigger; }).length + ' 个';
-    applyCachedIcons();
-    loadVisibleIcons(list);
+    $('trigger-global-banner').classList.toggle('hidden', mode !== 'global');
+    loadVisibleIcons(el);
   }
 
   function renderTargetList() {
-    if (mode !== 'list') return;
     var q = ($('search-target').value || '').trim().toLowerCase();
-    var shown = apps.filter(function (a) { return matchQuery(a, q); });
-    shown.sort(function (a, b) { return a.label.localeCompare(b.label, 'zh-Hans-CN'); });
-    var list = $('list-target');
-    list.innerHTML = shown.length
-      ? shown.map(function (a) { return rowHtml(a, 'target'); }).join('')
-      : '<div class="empty">' + (q ? '没有匹配的应用' : '没有找到用户应用') + '</div>';
-    $('scope-count').textContent = '已选 ' + apps.filter(function (a) { return a.target; }).length + ' 个';
-    applyCachedIcons();
-    loadVisibleIcons(list);
-  }
-
-  function renderScope() {
-    $$('#mode-seg button').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-mode') === mode);
-    });
-    var globalBox = $('global-box');
-    var listBox = $('list-box');
-    if (mode === 'global') {
-      globalBox.classList.remove('hidden');
-      listBox.classList.add('hidden');
-      $('scope-count').textContent = '全局 · 排除 ' + excludes.length + ' 个';
-      renderExcludes();
-    } else {
-      globalBox.classList.add('hidden');
-      listBox.classList.remove('hidden');
-      renderTargetList();
-    }
+    var list = apps.filter(function (a) { return matches(a, q); });
+    var el = $('list-target');
+    el.innerHTML = list.length ? list.map(function (a) { return rowHtml(a, 'target'); }).join('') : emptyHtml(apps.length ? '没有匹配的应用' : '未读取到用户应用');
+    loadVisibleIcons(el);
   }
 
   function renderExcludes() {
     $('exclude-count').textContent = excludes.length + ' 个';
-    var box = $('exclude-chips');
-    var html = '';
-    var shown = 0;
-    for (var i = 0; i < excludes.length && shown < 10; i++, shown++) {
-      var pkg = excludes[i];
+    var chips = excludes.slice(0, 12).map(function (pkg) {
       var a = findApp(pkg);
-      var text = a ? a.label : pkg;
-      html += '<span title="' + esc(pkg) + '">' + esc(text) + '</span>';
+      return '<span class="chip-item">' + esc(a ? a.label : pkg) + '</span>';
+    });
+    if (excludes.length > 12) chips.push('<span class="chip-item">+' + (excludes.length - 12) + '</span>');
+    $('exclude-chips').innerHTML = chips.join('');
+  }
+
+  function renderScopeUI() {
+    var isG = mode === 'global';
+    $('scope-seg').classList.toggle('hidden', isG);
+    $('scope-global-hint').classList.toggle('hidden', !isG);
+    $('scope-all-box').classList.toggle('hidden', isG || scope !== 'all');
+    $('scope-list-box').classList.toggle('hidden', !isG && scope !== 'list');
+
+    $$('#scope-seg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-scope') === scope);
+    });
+
+    var targetCount = apps.filter(function (a) { return a.target; }).length;
+    $('scope-count').textContent = isG ? ('指定 ' + targetCount + ' 个') :
+      (scope === 'all' ? '全部其他应用' : ('已选 ' + targetCount + ' 个'));
+    $('list-hint').textContent = isG ? '勾选后开启全局清理' : '勾选要清理的应用';
+    renderExcludes();
+  }
+
+  function setHeroApp(a) {
+    var box = $('hero-app');
+    if (!a) {
+      box.classList.add('hidden');
+      return;
     }
-    if (excludes.length > shown) {
-      html += '<span>+' + (excludes.length - shown) + '</span>';
+    box.classList.remove('hidden');
+    $('hero-icon').style.setProperty('--h', hueOf(a.pkg));
+    $('hero-letter').textContent = initial(a.label);
+    $('hero-app-name').textContent = a.label;
+    $('hero-app-pkg').textContent = a.pkg;
+    var img = $('hero-img');
+    img.setAttribute('data-pkg', a.pkg);
+    img.parentNode.classList.remove('has-icon');
+    applyIcon(a.pkg);
+  }
+
+  function applyStatus() {
+    var daemon = st.daemon === '1';
+    var phase = st.phase || 'idle';
+
+    mode = st.mode === 'global' ? 'global' : 'trigger';
+    scope = st.scope === 'list' ? 'list' : 'all';
+    enabled = st.enabled === '1';
+    globalActive = st.global_active === '1';
+
+    $('dot').className = 'dot ' + (daemon ? 'ok' : 'bad');
+    $('mode-desc').textContent = mode === 'global' ? '无需进入应用，持续清理指定名单' : '进入触发应用时清理其他应用';
+
+    $$('#mode-seg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+    });
+
+    $('m-moved').textContent = st.moved || '0';
+    $('m-failed').textContent = st.failed || '0';
+    $('m-triggers').textContent = st.triggers || '0';
+    $('m-targets').textContent = st.targets || '0';
+
+    if (mode === 'global') {
+      $('hero-trigger-box').classList.add('hidden');
+      $('hero-global-box').classList.remove('hidden');
+      setHeroApp(null);
+      $('hero-title').textContent = daemon ? (enabled ? (globalActive ? '全局清理中' : '正在启动…') : '全局模式') : '守护进程未运行';
+      $('hero-chip').textContent = '全局';
+      $('global-title').textContent = enabled ? (globalActive ? '已开启' : '正在启动…') : '已关闭';
+      $('global-sub').textContent = enabled
+        ? ('持续清理 ' + (st.targets || '0') + ' 个应用 · 关闭后还原')
+        : '开启后无需进入应用，持续清理指定名单';
+      $('global-toggle').classList.toggle('on', enabled);
+      $('global-toggle').setAttribute('aria-checked', enabled ? 'true' : 'false');
+    } else {
+      $('hero-global-box').classList.add('hidden');
+      $('hero-trigger-box').classList.remove('hidden');
+      $('hero-title').textContent = daemon ? '守护进程运行中' : '守护进程未运行';
+      $('hero-chip').textContent = scope === 'list' ? '指定名单' : '全部其他';
+
+      var trigPkg = st.session_trigger || '';
+      var trig = findApp(trigPkg);
+      if (trigPkg) {
+        $('hero-session').textContent = trig ? trig.label : trigPkg;
+        $('hero-sub').textContent = phase === 'trigger'
+          ? ('已清理 ' + (st.moved || '0') + ' 个应用，退出后还原')
+          : '会话准备中';
+        setHeroApp({ pkg: trigPkg, label: trig ? trig.label : trigPkg });
+      } else {
+        $('hero-session').textContent = '未触发';
+        $('hero-sub').textContent = daemon ? '等待进入触发应用' : '刷入模块后需要重启一次';
+        setHeroApp(null);
+      }
     }
-    box.innerHTML = html || '<span>暂无</span>';
+
+    var tip = '';
+    if (!daemon) {
+      tip = '守护进程未运行：模块刷入后需要重启手机一次。仍不行请点「诊断信息」。';
+    } else if (mode === 'trigger' && parseInt(st.triggers || '0', 10) === 0) {
+      tip = '还没有触发应用。到「触发」选择应用后生效。';
+    } else if (mode === 'global' && parseInt(st.targets || '0', 10) === 0) {
+      tip = '清理名单为空。到「清理」勾选应用后再开启全局清理。';
+    }
+    var tipEl = $('setup-tip');
+    tipEl.textContent = tip;
+    tipEl.classList.toggle('hidden', !tip);
   }
 
   function renderAll() {
-    renderStatus();
+    applyStatus();
     renderTriggerList();
-    renderScope();
+    renderTargetList();
+    renderScopeUI();
     applyCachedIcons();
+    loadVisibleIcons(tab === 'trigger' ? $('list-trigger') : (tab === 'scope' ? $('list-target') : null));
   }
 
-  function showListError(msg) {
-    var html = '<div class="empty">' + esc(msg) +
-      '<br><span class="hint">点「诊断信息」查看原因</span></div>';
-    $('list-trigger').innerHTML = html;
-    $('list-target').innerHTML = html;
-  }
-
-  /* ---------------- 图标 ---------------- */
-
-  function applyIcon(pkg) {
-    var src = iconCache[pkg];
-    if (!src) return;
-    var imgs = document.querySelectorAll('img[data-icon]');
-    for (var i = 0; i < imgs.length; i++) {
-      var img = imgs[i];
-      if (img.getAttribute('data-pkg') !== pkg) continue;
-      img.src = src;
-      if (img.parentNode && img.parentNode.classList) img.parentNode.classList.add('has-icon');
-    }
+  function loadAll() {
+    if (!BASE) return Promise.reject(new Error('模块脚本尚未生效'));
+    return Promise.all([
+      api('list'),
+      api('status'),
+      api('excludes').catch(function () { return ''; })
+    ]).then(function (r) {
+      apps = parseList(r[0]);
+      st = parseStatus(r[1]);
+      excludes = lines(r[2]);
+      enrichLabels();
+      renderAll();
+      pollFail = 0;
+    });
   }
 
   function applyCachedIcons() {
-    var imgs = document.querySelectorAll('img[data-icon]');
-    for (var i = 0; i < imgs.length; i++) {
-      var p = imgs[i].getAttribute('data-pkg');
-      if (p && iconCache[p]) applyIcon(p);
+    $$('img[data-icon]').forEach(function (img) {
+      var pkg = img.getAttribute('data-pkg');
+      if (pkg && iconCache[pkg]) applyIcon(pkg);
+    });
+  }
+
+  function applyIcon(pkg) {
+    var url = iconCache[pkg];
+    if (!url) return;
+    $$('img[data-icon]').forEach(function (img) {
+      if (img.getAttribute('data-pkg') !== pkg) return;
+      var parent = img.parentNode;
+      img.onload = function () { parent.classList.add('has-icon'); };
+      img.onerror = function () {
+        parent.classList.remove('has-icon');
+        delete iconCache[pkg];
+        iconFailed[pkg] = 1;
+      };
+      if (img.getAttribute('src') !== url) img.src = url;
+      if (img.complete && img.naturalWidth > 0) parent.classList.add('has-icon');
+    });
+  }
+
+  function visiblePkgs(listEl) {
+    if (!listEl || !listEl.clientHeight) return [];
+    var rows = listEl.querySelectorAll('.app-row');
+    var top = listEl.scrollTop;
+    var bottom = top + listEl.clientHeight;
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var t = r.offsetTop;
+      if (t + r.offsetHeight >= top - 30 && t <= bottom + 30) {
+        out.push(r.getAttribute('data-pkg'));
+      }
     }
+    return out;
+  }
+
+  function loadVisibleIcons(listEl) {
+    loadIcons(visiblePkgs(listEl));
   }
 
   function loadIcons(pkgs) {
     var need = [];
+    var seen = {};
     (pkgs || []).forEach(function (p) {
-      if (!p || iconCache[p] || iconLoading[p]) return;
-      if ((iconTries[p] || 0) >= 3) return;
-      if (need.indexOf(p) < 0) need.push(p);
+      if (!p || seen[p]) return;
+      seen[p] = 1;
+      if (iconCache[p] || iconLoading[p]) return;
+      if (iconFailed[p] && (iconTries[p] || 0) >= 5) return;
+      need.push(p);
     });
     need = need.slice(0, 6);
     if (!need.length) return;
@@ -376,334 +463,331 @@
     api('icon ' + need.join(' ')).then(function (out) {
       var got = {};
       String(out || '').split('\n').forEach(function (line) {
-        if (!line) return;
         var i = line.indexOf('\t');
         if (i <= 0) return;
-        var p = line.slice(0, i);
-        var b = line.slice(i + 1).replace(/\s+/g, '');
-        if (!b) return;
-        iconCache[p] = 'data:image/png;base64,' + b;
-        got[p] = 1;
-        applyIcon(p);
+        var pkg = line.slice(0, i);
+        var b64 = line.slice(i + 1).replace(/\s+/g, '');
+        if (!b64) return;
+        iconCache[pkg] = 'data:image/png;base64,' + b64;
+        got[pkg] = 1;
+        applyIcon(pkg);
       });
       need.forEach(function (p) {
         if (got[p]) return;
         iconTries[p] = (iconTries[p] || 0) + 1;
-        if (iconTries[p] >= 3) return;
-        clearTimeout(iconTimers[p]);
-        iconTimers[p] = setTimeout(function () {
-          delete iconTimers[p];
-          retryVisibleIcons();
-        }, 8000);
+        if (iconTries[p] < 5) {
+          setTimeout(function () {
+            iconFailed[p] = 0;
+            retryVisibleIcons();
+          }, 8000);
+        } else {
+          iconFailed[p] = 1;
+        }
       });
-    }).catch(function () {}).then(function () {
+    }).catch(function () {
+      need.forEach(function (p) {
+        iconTries[p] = (iconTries[p] || 0) + 1;
+      });
+    }).then(function () {
       need.forEach(function (p) { delete iconLoading[p]; });
     });
   }
 
-  function loadVisibleIcons(el) {
-    if (!el || !el.clientHeight) return;
-    var rows = el.querySelectorAll('.app-row');
-    var top = el.scrollTop;
-    var bottom = top + el.clientHeight;
-    var need = [];
-    for (var i = 0; i < rows.length; i++) {
-      var row = rows[i];
-      var t = row.offsetTop;
-      var h = row.offsetHeight;
-      if (t + h < top - 30 || t > bottom + 30) continue;
-      var pkg = row.getAttribute('data-pkg');
-      if (pkg && !iconCache[pkg]) need.push(pkg);
-    }
-    loadIcons(need);
-  }
-
   function retryVisibleIcons() {
     if (tab === 'trigger') loadVisibleIcons($('list-trigger'));
-    if (tab === 'scope' && mode === 'list') loadVisibleIcons($('list-target'));
-    var trig = st.session_trigger;
-    if (trig && !iconCache[trig]) loadIcons([trig]);
+    else if (tab === 'scope') loadVisibleIcons($('list-target'));
   }
 
   function resetIconFailures() {
+    iconFailed = {};
     iconTries = {};
-    iconTimers = {};
   }
 
-  /* ---------------- 数据 ---------------- */
-
-  function loadAll() {
-    if (!BASE) return Promise.reject(new Error('模块脚本尚未生效'));
-    return Promise.all([
-      api('list'),
-      api('status'),
-      api('excludes').catch(function () { return ''; })
-    ]).then(function (res) {
-      var listOut = String(res[0] || '');
-      if (!listOut) {
-        apps = [];
-        showListError('未获取到应用列表');
-      } else if (listOut.indexOf('ERR:') === 0) {
-        apps = [];
-        showListError(listOut.replace(/^ERR:/, ''));
-      } else {
-        apps = parseList(listOut);
-      }
-      st = parseKV(res[1]);
-      mode = st.mode === 'list' ? 'list' : 'global';
-      excludes = String(res[2] || '').split('\n').filter(function (x) { return x.trim(); });
-      renderAll();
-    }).catch(function (e) {
-      showListError(e && e.message ? e.message : String(e));
-      throw e;
-    });
-  }
-
-  function loadStatusOnly() {
-    if (!BASE || document.hidden) return;
-    api('status').then(function (out) {
-      st = parseKV(out);
-      mode = st.mode === 'list' ? 'list' : 'global';
-      renderStatus();
-    }).catch(function () {});
-  }
-
-  function startPoll() {
-    if (pollTimer) return;
-    pollTimer = setInterval(loadStatusOnly, 5000);
-  }
-
-  function stopPoll() {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-
-  function setTab(name) {
-    tab = name;
+  function switchTab(t) {
+    tab = t;
     $$('.tabbar .tab').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-tab') === name);
+      b.classList.toggle('active', b.getAttribute('data-tab') === t);
     });
-    $$('.tab-panel').forEach(function (p) {
-      p.classList.toggle('active', p.id === 'panel-' + name);
+    ['status', 'trigger', 'scope'].forEach(function (name) {
+      $('panel-' + name).classList.toggle('active', name === t);
     });
-    if (name === 'trigger') loadVisibleIcons($('list-trigger'));
-    if (name === 'scope' && mode === 'list') loadVisibleIcons($('list-target'));
-    if (name === 'status') renderStatus();
+    if (t === 'trigger') loadVisibleIcons($('list-trigger'));
+    if (t === 'scope') loadVisibleIcons($('list-target'));
   }
-
-  /* ---------------- 操作 ---------------- */
 
   function toggleTrigger(pkg) {
     var a = findApp(pkg);
     if (!a || busy[pkg]) return;
     var on = !a.trigger;
-    busy[pkg] = true;
+    busy[pkg] = 1;
     a.trigger = on;
     renderTriggerList();
-    renderScope();
-
-    api('settrigger ' + pkg + ' ' + (on ? 1 : 0)).then(function (out) {
-      var t = String(out || '').trim();
-      if (/^ERR/.test(t)) throw new Error(t);
-      toast(on ? '已设为触发应用：' + a.label : '已取消触发：' + a.label);
+    renderScopeUI();
+    api('settrigger ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
+      if (mode === 'global') toast('已保存，切换回触发模式后生效');
       return loadAll();
     }).catch(function (e) {
       a.trigger = !on;
       renderTriggerList();
-      renderScope();
-      toast('操作失败：' + (e && e.message ? e.message : e), true);
-    }).then(function () {
-      delete busy[pkg];
-    });
+      toast(e && e.message ? e.message : '设置失败');
+    }).then(function () { delete busy[pkg]; });
   }
 
   function toggleTarget(pkg) {
     var a = findApp(pkg);
-    if (!a || a.trigger || busy[pkg]) return;
+    if (!a || busy[pkg]) return;
+    if (mode === 'trigger' && a.trigger) {
+      toast('触发应用自身不会被清理');
+      return;
+    }
     var on = !a.target;
-    busy[pkg] = true;
+    busy[pkg] = 1;
     a.target = on;
     renderTargetList();
-
-    api('settarget ' + pkg + ' ' + (on ? 1 : 0)).then(function (out) {
-      var t = String(out || '').trim();
-      if (/^ERR/.test(t)) throw new Error(t);
+    renderScopeUI();
+    api('settarget ' + pkg + ' ' + (on ? '1' : '0'), 60000).then(function () {
+      if (mode === 'global' && enabled) toast(on ? '已加入并清理' : '已移出并还原');
+      return loadAll();
     }).catch(function (e) {
       a.target = !on;
       renderTargetList();
-      toast('操作失败：' + (e && e.message ? e.message : e), true);
-    }).then(function () {
-      delete busy[pkg];
+      toast(e && e.message ? e.message : '设置失败');
+    }).then(function () { delete busy[pkg]; });
+  }
+
+  function showGlobalModal(action) {
+    pendingGlobal = action;
+    if (action === 'switch') {
+      $('modal-global-title').textContent = '切换到全局模式？';
+      $('modal-global-text').textContent = '全局模式会按指定名单持续清理，无需进入任何应用；关闭开关或点「立即还原」时才会恢复数据。';
+    } else {
+      $('modal-global-title').textContent = '开启全局清理？';
+      $('modal-global-text').textContent = '会立即备份并删除名单内应用的数据，后台运行的应用也会受影响；关闭开关后自动还原。';
+    }
+    $('modal-global').classList.remove('hidden');
+  }
+
+  function hideGlobalModal() {
+    $('modal-global').classList.add('hidden');
+    pendingGlobal = null;
+  }
+
+  function setMode(m) {
+    if (m === mode) return;
+    if (m === 'global') {
+      showGlobalModal('switch');
+      return;
+    }
+    api('setmode trigger', 60000).then(function () {
+      toast('已切换到触发模式');
+      return loadAll();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '切换失败');
     });
   }
 
-  function applyMode(next) {
-    var prev = mode;
-    mode = next;
-    renderScope();
-    api('setmode ' + next).then(function (out) {
-      var t = String(out || '').trim();
-      if (/^ERR/.test(t)) throw new Error(t);
-      toast(next === 'global' ? '已切换为全局清理' : '已切换为指定应用');
+  function setScope(s) {
+    if (s === scope) return;
+    api('setscope ' + s, 60000).then(function () {
+      toast(s === 'all' ? '已切换为全部其他应用' : '已切换为指定名单');
       return loadAll();
     }).catch(function (e) {
-      mode = prev;
-      renderScope();
-      toast('切换失败：' + (e && e.message ? e.message : e), true);
+      toast(e && e.message ? e.message : '切换失败');
+    });
+  }
+
+  function toggleGlobal() {
+    if (mode !== 'global') return;
+    if (enabled) {
+      api('setenabled 0', 180000).then(function () {
+        toast('全局清理已关闭，数据已还原');
+        return loadAll();
+      }).catch(function (e) {
+        toast(e && e.message ? e.message : '关闭失败');
+      });
+      return;
+    }
+    if (parseInt(st.targets || '0', 10) === 0) {
+      toast('请先在「清理」勾选名单');
+      switchTab('scope');
+      return;
+    }
+    showGlobalModal('enable');
+  }
+
+  function confirmGlobal() {
+    var action = pendingGlobal;
+    hideGlobalModal();
+    if (action === 'switch') {
+      api('setmode global', 60000).then(function () {
+        toast('已切换到全局模式');
+        return loadAll();
+      }).then(function () {
+        if (parseInt(st.targets || '0', 10) === 0) {
+          switchTab('scope');
+          toast('请先勾选清理名单，再打开全局开关');
+        }
+      }).catch(function (e) {
+        toast(e && e.message ? e.message : '切换失败');
+      });
+    } else if (action === 'enable') {
+      toast('正在备份并清理…');
+      api('setenabled 1', 300000).then(function () {
+        toast('全局清理已开启');
+        return loadAll();
+      }).catch(function (e) {
+        toast(e && e.message ? e.message : '开启失败');
+      });
+    }
+  }
+
+  function bulkTargets(which) {
+    toast(which === 'all' ? '正在加入全部应用…' : '正在清空名单…');
+    api('settargets ' + which, 300000).then(function () {
+      toast(which === 'all' ? '已加入全部用户应用' : '名单已清空');
+      return loadAll();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : '操作失败');
     });
   }
 
   function restoreAll() {
-    api('restoreall').then(function () {
+    toast('正在还原…');
+    api('restoreall', 300000).then(function () {
       toast('已还原全部数据');
       return loadAll();
     }).catch(function (e) {
-      toast('还原失败：' + (e && e.message ? e.message : e), true);
+      toast(e && e.message ? e.message : '还原失败');
     });
   }
 
   function doRefresh(manual) {
     if (manual) toast('正在刷新应用信息…');
-    var p = api('refresh', 60000);
-    // 刷新与图标生成可能较慢，不等命令结束就开始重载
-    setTimeout(function () {
-      loadAll().catch(function () {});
-    }, 3500);
+    var p = api('refresh', 90000);
+    setTimeout(function () { loadAll().catch(function () {}); }, 4000);
     setTimeout(function () {
       resetIconFailures();
       retryVisibleIcons();
     }, 12000);
     p.catch(function (e) {
-      if (manual) toast('刷新仍在后台进行：' + (e && e.message ? e.message : e));
+      if (manual) toast('刷新仍在后台进行');
     });
   }
 
   function showDiag() {
     $('diag').classList.remove('hidden');
-    var head = 'bridge=' + bridgeName() + '\npage=' + location.href + '\n';
-    $('diag-out').textContent = head + '正在收集诊断信息…';
-    if (!BASE) {
-      $('diag-out').textContent = head + '未找到模块脚本目录。\n请确认模块已刷入，并重启手机后重试。';
-      return;
-    }
-    api('diag').then(function (t) {
-      $('diag-out').textContent = head + (t || '(无输出)');
+    $('diag-out').textContent = '读取中…';
+    api('diag', 30000).then(function (out) {
+      $('diag-out').textContent = 'bridge=' + bridgeName() + '\n' + out;
     }).catch(function (e) {
-      $('diag-out').textContent = head + '诊断命令执行失败：' + (e && e.message ? e.message : e);
+      $('diag-out').textContent = 'bridge=' + bridgeName() + '\n错误：' + (e && e.message ? e.message : e);
     });
   }
 
-  /* ---------------- 启动 ---------------- */
+  function startPoll() {
+    if (pollTimer) return;
+    pollTimer = setInterval(function () {
+      if (document.hidden || polling || !BASE) return;
+      polling = true;
+      api('status').then(function (out) {
+        var prevMode = mode;
+        st = parseStatus(out);
+        applyStatus();
+        renderScopeUI();
+        if (st.mode !== prevMode) loadAll().catch(function () {});
+      }).catch(function () {
+        pollFail++;
+      }).then(function () { polling = false; });
+    }, 5000);
+  }
+
+  function closestRow(el) {
+    while (el && el !== document) {
+      if (el.classList && el.classList.contains('app-row')) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
 
   function boot() {
+    // 事件
+    $$('.tabbar .tab').forEach(function (b) {
+      b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
+    });
+    $$('#mode-seg button').forEach(function (b) {
+      b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
+    });
+    $$('#scope-seg button').forEach(function (b) {
+      b.addEventListener('click', function () { setScope(b.getAttribute('data-scope')); });
+    });
+    $('global-toggle').addEventListener('click', toggleGlobal);
+    $('btn-switch-trigger').addEventListener('click', function () { setMode('trigger'); });
+    $('btn-select-all').addEventListener('click', function () { bulkTargets('all'); });
+    $('btn-select-none').addEventListener('click', function () { bulkTargets('none'); });
+    $('btn-restore').addEventListener('click', restoreAll);
+    $('btn-diag').addEventListener('click', showDiag);
+    $('btn-diag-close').addEventListener('click', function () { $('diag').classList.add('hidden'); });
+    $('btn-global-cancel').addEventListener('click', hideGlobalModal);
+    $('btn-global-ok').addEventListener('click', confirmGlobal);
+    $('btn-refresh').addEventListener('click', function () { doRefresh(true); });
+
+    $('search-trigger').addEventListener('input', renderTriggerList);
+    $('search-target').addEventListener('input', renderTargetList);
+
+    document.addEventListener('click', function (e) {
+      var row = closestRow(e.target);
+      if (!row) return;
+      var pkg = row.getAttribute('data-pkg');
+      var kind = row.getAttribute('data-kind');
+      if (row.classList.contains('disabled')) {
+        toast('触发应用自身不会被清理');
+        return;
+      }
+      if (kind === 'trigger') toggleTrigger(pkg);
+      else toggleTarget(pkg);
+    });
+
+    ['list-trigger', 'list-target'].forEach(function (id) {
+      var el = $(id);
+      var timer = null;
+      el.addEventListener('scroll', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () { loadVisibleIcons(el); }, 150);
+      });
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) loadAll().catch(function () {});
+    });
+
+    $('modal-global').addEventListener('click', function (e) {
+      if (e.target === this) hideGlobalModal();
+    });
+    $('diag').addEventListener('click', function (e) {
+      if (e.target === this) this.classList.add('hidden');
+    });
+
     resolveBase().then(function (b) {
       BASE = b;
       if (!b) {
-        showListError('未找到模块脚本');
-        $('hero-title').textContent = '未生效';
-        $('dot').className = 'dot bad';
-        $('hero-session').textContent = '未生效';
-        $('hero-sub').textContent = '请确认模块已刷入，并重启手机';
-        $('daemon-tip').classList.remove('hidden');
+        $('hero-title').textContent = '模块脚本未生效';
+        $('hero-sub').textContent = '请确认模块已刷入并重启手机';
+        $('list-trigger').innerHTML = emptyHtml('未找到模块脚本目录');
+        $('list-target').innerHTML = emptyHtml('未找到模块脚本目录');
         return;
       }
       loadAll().then(function () {
         doRefresh(false);
-      }).catch(function () {});
+      }).catch(function (e) {
+        toast(e && e.message ? e.message : '加载失败');
+      });
       startPoll();
     });
   }
 
-  $('btn-refresh').addEventListener('click', function () { doRefresh(true); });
-  $('btn-restore').addEventListener('click', restoreAll);
-  $('btn-diag').addEventListener('click', showDiag);
-  $('btn-diag-close').addEventListener('click', function () { $('diag').classList.add('hidden'); });
-
-  $('search-trigger').addEventListener('input', renderTriggerList);
-  $('search-target').addEventListener('input', renderTargetList);
-
-  $$('.tabbar .tab').forEach(function (b) {
-    b.addEventListener('click', function () { setTab(b.getAttribute('data-tab')); });
-  });
-
-  $$('#mode-seg button').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var m = b.getAttribute('data-mode');
-      if (m === mode) return;
-      if (m === 'global') {
-        $('modal-global').classList.remove('hidden');
-      } else {
-        applyMode('list');
-      }
-    });
-  });
-
-  $('btn-global-cancel').addEventListener('click', function () {
-    $('modal-global').classList.add('hidden');
-    renderScope();
-  });
-  $('btn-global-ok').addEventListener('click', function () {
-    $('modal-global').classList.add('hidden');
-    applyMode('global');
-  });
-
-  $('btn-select-all').addEventListener('click', function () {
-    api('settargets all').then(function () {
-      toast('已全选要清理的应用');
-      return loadAll();
-    }).catch(function (e) { toast('操作失败：' + (e && e.message ? e.message : e), true); });
-  });
-  $('btn-select-none').addEventListener('click', function () {
-    api('settargets none').then(function () {
-      toast('已清空清理名单');
-      return loadAll();
-    }).catch(function (e) { toast('操作失败：' + (e && e.message ? e.message : e), true); });
-  });
-
-  document.addEventListener('click', function (e) {
-    var el = e.target;
-    while (el && el !== document) {
-      if (el.classList && el.classList.contains('app-row')) {
-        var pkg = el.getAttribute('data-pkg');
-        var kind = el.getAttribute('data-kind');
-        if (el.classList.contains('disabled')) {
-          toast('触发应用不会被清理');
-          return;
-        }
-        if (kind === 'trigger') toggleTrigger(pkg);
-        else toggleTarget(pkg);
-        return;
-      }
-      el = el.parentNode;
-    }
-  });
-
-  function throttle(fn, ms) {
-    var last = 0;
-    return function () {
-      var now = Date.now();
-      if (now - last < ms) return;
-      last = now;
-      fn();
-    };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
   }
-
-  $('list-trigger').addEventListener('scroll', throttle(function () {
-    loadVisibleIcons($('list-trigger'));
-  }, 150));
-  $('list-target').addEventListener('scroll', throttle(function () {
-    loadVisibleIcons($('list-target'));
-  }, 150));
-
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) {
-      stopPoll();
-    } else {
-      loadAll().catch(function () {});
-      startPoll();
-      retryVisibleIcons();
-    }
-  });
-
-  boot();
 })();

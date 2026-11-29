@@ -12,7 +12,8 @@ SLOG="$LOG_DIR/service.log"
 svc_log() { printf '%s %s\n' "$(date '+%m-%d %H:%M:%S')" "$*" >> "$SLOG" 2>/dev/null; }
 
 if [ -f "$MODDIR/disable" ]; then
-  svc_log "module disabled, skip"
+  svc_log "module disabled, force restore"
+  MODDIR="$MODDIR" sh -c '. "$MODDIR/scripts/common.sh"; recover_all force' >/dev/null 2>&1
   exit 0
 fi
 svc_log "service start (MODDIR=$MODDIR)"

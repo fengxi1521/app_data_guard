@@ -19,8 +19,13 @@ public final class AppInfoDumper {
         String iconDir = args.length > 1 ? args[1] : "/data/adb/app_data_guard/cache/icons";
         boolean wantLabels = !"icons".equals(mode);
         boolean wantIcons = !"labels".equals(mode);
+        int labelCount = 0;
+        int iconOk = 0;
+        int iconFail = 0;
 
         try {
+            System.err.println("start mode=" + mode + " sdk=" + System.getProperty("ro.build.version.sdk"));
+
             Class<?> atClass = Class.forName("android.app.ActivityThread");
             Object at = atClass.getMethod("systemMain").invoke(null);
             Object ctx = atClass.getMethod("getSystemContext").invoke(at);
@@ -33,6 +38,7 @@ public final class AppInfoDumper {
             List<Object> apps = (List<Object>) pmClass
                     .getMethod("getInstalledApplications", int.class)
                     .invoke(pm, 0);
+            System.err.println("pm=" + pm.getClass().getName() + " apps=" + apps.size());
 
             Method getLabel = pmClass.getMethod("getApplicationLabel", aiClass);
             Method getIcon = pmClass.getMethod("getApplicationIcon", aiClass);
@@ -72,36 +78,45 @@ public final class AppInfoDumper {
                     }
                     label = label.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
                     sb.append(pkg).append('\t').append(label).append('\n');
+                    labelCount++;
                 }
 
                 if (wantIcons) {
                     try {
-                        dumpIcon(pm, getIcon, ai, pkg, dir);
+                        if (dumpIcon(pm, getIcon, ai, pkg, dir)) {
+                            iconOk++;
+                        }
                     } catch (Throwable t) {
-                        System.err.println("icon failed: " + pkg + " " + t);
+                        iconFail++;
+                        if (iconFail <= 5) {
+                            System.err.println("icon failed: " + pkg + " " + t);
+                        }
                     }
                 }
             }
 
             if (wantLabels) {
                 System.out.print(sb);
+                System.out.flush();
             }
+            System.err.println("done labels=" + labelCount + " icons=" + iconOk + " failed=" + iconFail);
         } catch (Throwable t) {
             System.err.println("appinfodumper failed: " + t);
+            t.printStackTrace(System.err);
             System.exit(1);
         }
     }
 
-    private static void dumpIcon(Object pm, Method getIcon, Object ai, String pkg, File dir)
+    private static boolean dumpIcon(Object pm, Method getIcon, Object ai, String pkg, File dir)
             throws Exception {
         File out = new File(dir, pkg + ".png");
         if (out.length() > 0) {
-            return;
+            return true;
         }
 
         Object icon = getIcon.invoke(pm, ai);
         if (icon == null) {
-            return;
+            return false;
         }
 
         Class<?> drawableClass = Class.forName("android.graphics.drawable.Drawable");
@@ -132,6 +147,8 @@ public final class AppInfoDumper {
         }
         if (out.length() == 0) {
             out.delete();
+            return false;
         }
+        return true;
     }
 }
